@@ -1,39 +1,151 @@
 # Stage, Fighter, and MatchConfig Reference
 
-This document lists every stage name, stage form, fighter name/alias, and `MatchConfig` option accepted by `libultimate` and OpenSmash-Ultimate (`SSBU_DEBUG_MATCH`).
+This document lists every stage (`Stage`), stage form (`StageForm`), fighter (`Fighter` / `Character`), and `MatchConfig` option accepted by `libultimate` and OpenSmash-Ultimate (`SSBU_DEBUG_MATCH`).
+
+You can also search these tables directly from the terminal:
+```bash
+python -m libultimate stages --search battlefield
+python -m libultimate fighters --search mario
+```
 
 ---
 
-## Stages
+## Legal Stages (Verified Geometry & `player.offstage`)
 
-`MatchConfig(stage=...)` accepts any `Stage` enum, verified alias, or raw SSBU `ui_stage_<name>` internal codename (case-insensitive; spaces and hyphens are normalized to underscores).
+These 5 stages have verified v13.0.5 numeric `stage_id`s, ledge edges, and blastzones built into `libultimate.stages` (so `player.offstage`, `player.distance_to_edge`, `player.distance_to_bottom_blast`, and `state.stage_info` work automatically):
 
-### Legal Stages (Verified Geometry & `player.offstage`)
+| `Stage` Enum | Internal Name (`ui_stage_*`) | Verified Stage ID | Edges (`x`) | Blastzones (`L / R / T / B`) |
+| :--- | :--- | :---: | :---: | :---: |
+| `Stage.BATTLEFIELD` | `battle_field` | `0x000` (0) | `±79.4` | `-240 / 240 / 192 / -140` |
+| `Stage.SMALL_BATTLEFIELD` | `battle_field_s` | `0x15B` (347) | `±78.8` | `-240 / 240 / 180 / -140` |
+| `Stage.FINAL_DESTINATION` | `end` | `0x003` (3) | `±79.1` | `-240 / 240 / 180 / -140` |
+| `Stage.POKEMON_STADIUM_2` | `poke_stadium2` | `0x06B` (107) | `±93.7` | `-250 / 250 / 180 / -125` |
+| `Stage.SMASHVILLE` | `animal_village` | `0x05F` (95) | `±70.2` | `-229 / 230 / 190 / -115` |
 
-These 5 stages have verified v13.0.5 stage IDs, ledge coordinates, blastzones, and platforms built into `libultimate.stages` (so `player.offstage`, `player.on_platform`, `state.stage_info`, and `distance_to_edge()` work automatically):
+---
 
-| Stage Enum | Internal Name (`ui_stage_*`) | Accepted Aliases | Raw Stage ID | Edges (`x`) | Blastzones (`L / R / T / B`) |
-| :--- | :--- | :--- | :---: | :---: | :---: |
-| `Stage.BATTLEFIELD` | `battle_field` | `battlefield` | `0x000` (0) | `±79.4` | `-240 / 240 / 192 / -140` |
-| `Stage.SMALL_BATTLEFIELD` | `battle_field_s` | `small_battlefield`, `battle_field_small` | `0x15B` (347) | `±78.8` | `-240 / 240 / 180 / -140` |
-| `Stage.FINAL_DESTINATION` | `end` | `final_destination`, `fd` | `0x003` (3) | `±79.1` | `-240 / 240 / 180 / -140` |
-| `Stage.POKEMON_STADIUM_2` | `poke_stadium2` | `pokemon_stadium_2`, `ps2` | `0x06B` (107) | `±93.7` | `-250 / 250 / 180 / -125` |
-| `Stage.SMASHVILLE` | `animal_village` | `smashville` | `0x05F` (95) | `±70.2` | `-229 / 230 / 190 / -115` |
+## All 116 Stages (`libultimate.Stage`)
 
-### Other SSBU Stages
+Every `Stage` member is a `str` enum holding the exact `ui_stage_*` codename verified against OpenSmash-Ultimate. `MatchConfig(stage=...)` accepts any `Stage` member, its codename, its English name (case-insensitive; spaces, hyphens, and apostrophes are ignored — e.g. `"Yoshi's Story"`, `"town and city"`, `"Hollow Bastion"`), or any extra shortcut listed below.
 
-OpenSmash-Ultimate resolves `stage=<name>` by computing the Hash40 of `ui_stage_<name>`, so **any other Smash Ultimate stage works** if you pass its internal `ui_stage_*` name to `MatchConfig(stage=...)` — for example:
-
-- `battle_field_l` (Big Battlefield)
-- `animal_city` (Town and City)
-- `poke_kalos` (Kalos Pokémon League)
-- `yoshi_story` (Yoshi's Story)
-- `fox_lylatcruise` (Lylat Cruise)
-- `trail_castle` (Hollow Bastion)
-- `mario_castle64` (Peach's Castle)
-- `zelda_hyrule` (Hyrule Castle)
-
-> **Note:** For stages outside the 5 verified legal stages above, `MatchConfig` passes the name straight through to OpenSmash, while `state.stage_info` returns `None` and `player.offstage` falls back to the raw IPC flag.
+| `Stage` Enum | Internal Name (`ui_stage_*`) | Verified ID | Extra Shortcuts |
+| :--- | :--- | :---: | :--- |
+| `Stage.BATTLEFIELD` | `battle_field` | `0x000` | `bf` |
+| `Stage.BIG_BATTLEFIELD` | `battle_field_l` | — | `big_bf` |
+| `Stage.SMALL_BATTLEFIELD` | `battle_field_s` | `0x15B` | `battle_field_small`, `sbf` |
+| `Stage.FINAL_DESTINATION` | `end` | `0x003` | `fd` |
+| `Stage.PEACHS_CASTLE` | `mario_castle64` | — | — |
+| `Stage.KONGO_JUNGLE` | `dk_jungle` | — | — |
+| `Stage.HYRULE_CASTLE` | `zelda_hyrule` | — | — |
+| `Stage.SUPER_HAPPY_TREE` | `yoshi_story` | — | — |
+| `Stage.DREAM_LAND` | `kirby_pupupu64` | — | `dl`, `dl64`, `dream_land_64` |
+| `Stage.SAFFRON_CITY` | `poke_yamabuki` | — | — |
+| `Stage.MUSHROOM_KINGDOM` | `mario_past64` | — | — |
+| `Stage.PRINCESS_PEACHS_CASTLE` | `mario_castledx` | — | — |
+| `Stage.RAINBOW_CRUISE` | `mario_rainbow` | — | — |
+| `Stage.KONGO_FALLS` | `dk_waterfall` | — | — |
+| `Stage.JUNGLE_JAPES` | `dk_lodge` | — | — |
+| `Stage.GREAT_BAY` | `zelda_greatbay` | — | — |
+| `Stage.TEMPLE` | `zelda_temple` | — | `hyrule_temple` |
+| `Stage.BRINSTAR` | `metroid_zebesdx` | — | — |
+| `Stage.YOSHIS_ISLAND_MELEE` | `yoshi_yoster` | — | — |
+| `Stage.YOSHIS_STORY` | `yoshi_cartboard` | — | `ys` |
+| `Stage.FOUNTAIN_OF_DREAMS` | `kirby_fountain` | — | `fod` |
+| `Stage.GREEN_GREENS` | `kirby_greens` | — | — |
+| `Stage.CORNERIA` | `fox_corneria` | — | — |
+| `Stage.VENOM` | `fox_venom` | — | — |
+| `Stage.POKEMON_STADIUM` | `poke_stadium` | — | `ps1` |
+| `Stage.ONETT` | `mother_onett` | — | — |
+| `Stage.MUSHROOM_KINGDOM_II` | `mario_pastusa` | — | — |
+| `Stage.BRINSTAR_DEPTHS` | `metroid_kraid` | — | — |
+| `Stage.BIG_BLUE` | `fzero_bigblue` | — | — |
+| `Stage.FOURSIDE` | `mother_fourside` | — | — |
+| `Stage.DELFINO_PLAZA` | `mario_dolpic` | — | — |
+| `Stage.MUSHROOMY_KINGDOM` | `mario_pastx` | — | — |
+| `Stage.FIGURE_8_CIRCUIT` | `kart_circuitx` | — | — |
+| `Stage.WARIOWARE_INC` | `wario_madein` | — | `warioware` |
+| `Stage.BRIDGE_OF_ELDIN` | `zelda_oldin` | — | — |
+| `Stage.NORFAIR` | `metroid_norfair` | — | — |
+| `Stage.FRIGATE_ORPHEON` | `metroid_orpheon` | — | — |
+| `Stage.YOSHIS_ISLAND` | `yoshi_island` | — | — |
+| `Stage.HALBERD` | `kirby_halberd` | — | — |
+| `Stage.LYLAT_CRUISE` | `fox_lylatcruise` | — | `lylat` |
+| `Stage.POKEMON_STADIUM_2` | `poke_stadium2` | `0x06B` | `ps2` |
+| `Stage.PORT_TOWN_AERO_DIVE` | `fzero_porttown` | — | — |
+| `Stage.CASTLE_SIEGE` | `fe_siege` | — | — |
+| `Stage.DISTANT_PLANET` | `pikmin_planet` | — | — |
+| `Stage.SMASHVILLE` | `animal_village` | `0x05F` | `sv` |
+| `Stage.NEW_PORK_CITY` | `mother_newpork` | — | — |
+| `Stage.SUMMIT` | `ice_top` | — | — |
+| `Stage.SKYWORLD` | `icarus_skyworld` | — | — |
+| `Stage.SHADOW_MOSES_ISLAND` | `mg_shadowmoses` | — | `shadow_moses` |
+| `Stage.LUIGIS_MANSION` | `luigimansion` | — | — |
+| `Stage.PIRATE_SHIP` | `zelda_pirates` | — | — |
+| `Stage.SPEAR_PILLAR` | `poke_tengam` | — | — |
+| `Stage.SEVENTY_FIVE_M` | `75m` | — | — |
+| `Stage.MARIO_BROS` | `mariobros` | — | — |
+| `Stage.HANENBOW` | `plankton` | — | — |
+| `Stage.GREEN_HILL_ZONE` | `sonic_greenhill` | — | — |
+| `Stage.THREE_D_LAND` | `mario_3dland` | — | `3d_land`, `super_mario_3d_land` |
+| `Stage.GOLDEN_PLAINS` | `mario_newbros2` | — | — |
+| `Stage.PAPER_MARIO` | `mario_paper` | — | — |
+| `Stage.GERUDO_VALLEY` | `zelda_gerudo` | — | — |
+| `Stage.SPIRIT_TRAIN` | `zelda_train` | — | — |
+| `Stage.DREAM_LAND_GB` | `kirby_gameboy` | — | — |
+| `Stage.UNOVA_POKEMON_LEAGUE` | `poke_unova` | — | `unova` |
+| `Stage.PRISM_TOWER` | `poke_tower` | — | — |
+| `Stage.MUTE_CITY_SNES` | `fzero_mutecity3ds` | — | — |
+| `Stage.MAGICANT` | `mother_magicant` | — | — |
+| `Stage.ARENA_FEROX` | `fe_arena` | — | — |
+| `Stage.RESET_BOMB_FOREST` | `icarus_uprising` | — | — |
+| `Stage.TORTIMER_ISLAND` | `animal_island` | — | — |
+| `Stage.BALLOON_FIGHT` | `balloonfight` | — | — |
+| `Stage.LIVING_ROOM` | `nintendogs` | — | — |
+| `Stage.FIND_MII` | `streetpass` | — | — |
+| `Stage.TOMODACHI_LIFE` | `tomodachi` | — | — |
+| `Stage.PICTOCHAT_2` | `pictochat2` | — | — |
+| `Stage.MUSHROOM_KINGDOM_U` | `mario_uworld` | — | — |
+| `Stage.MARIO_GALAXY` | `mario_galaxy` | — | — |
+| `Stage.MARIO_CIRCUIT` | `kart_circuitfor` | — | — |
+| `Stage.SKYLOFT` | `zelda_skyward` | — | — |
+| `Stage.THE_GREAT_CAVE_OFFENSIVE` | `kirby_cave` | — | `great_cave_offensive` |
+| `Stage.KALOS_POKEMON_LEAGUE` | `poke_kalos` | — | `kalos` |
+| `Stage.COLISEUM` | `fe_colloseum` | — | `fe_colosseum` |
+| `Stage.FLAT_ZONE_X` | `flatzonex` | — | — |
+| `Stage.PALUTENAS_TEMPLE` | `icarus_angeland` | — | — |
+| `Stage.GAMER` | `wario_gamer` | — | — |
+| `Stage.GARDEN_OF_HOPE` | `pikmin_garden` | — | — |
+| `Stage.TOWN_AND_CITY` | `animal_city` | — | `tnc`, `town_city` |
+| `Stage.WII_FIT_STUDIO` | `wiifit` | — | — |
+| `Stage.BOXING_RING` | `punchoutw` | — | — |
+| `Stage.BOXING_RING_SMASH` | `punchoutsb` | — | — |
+| `Stage.GAUR_PLAIN` | `xeno_gaur` | — | — |
+| `Stage.DUCK_HUNT` | `duckhunt` | — | — |
+| `Stage.WRECKING_CREW` | `wreckingcrew` | — | — |
+| `Stage.PILOTWINGS` | `pilotwings` | — | — |
+| `Stage.WUHU_ISLAND` | `wufuisland` | — | — |
+| `Stage.WINDY_HILL_ZONE` | `sonic_windyhill` | — | — |
+| `Stage.WILY_CASTLE` | `rock_wily` | — | — |
+| `Stage.PAC_LAND` | `pac_land` | — | — |
+| `Stage.SUPER_MARIO_MAKER` | `mario_maker` | — | — |
+| `Stage.SUZAKU_CASTLE` | `sf_suzaku` | — | — |
+| `Stage.MIDGAR` | `ff_midgar` | — | — |
+| `Stage.UMBRA_CLOCK_TOWER` | `bayo_clock` | — | — |
+| `Stage.NEW_DONK_CITY_HALL` | `mario_odyssey` | — | `new_donk_city` |
+| `Stage.GREAT_PLATEAU_TOWER` | `zelda_tower` | — | — |
+| `Stage.MORAY_TOWERS` | `spla_parking` | — | — |
+| `Stage.DRACULAS_CASTLE` | `dracula_castle` | — | — |
+| `Stage.MEMENTOS` | `jack_mementoes` | — | `jack_mementos` |
+| `Stage.YGGDRASILS_ALTAR` | `brave_altar` | — | — |
+| `Stage.SPIRAL_MOUNTAIN` | `buddy_spiral` | — | — |
+| `Stage.KING_OF_FIGHTERS_STADIUM` | `dolly_stadium` | — | `kof`, `kof_stadium` |
+| `Stage.GARREG_MACH_MONASTERY` | `fe_shrine` | — | `garreg_mach` |
+| `Stage.SPRING_STADIUM` | `tantan_spring` | — | — |
+| `Stage.MINECRAFT_WORLD` | `pickel_world` | — | `minecraft` |
+| `Stage.NORTHERN_CAVE` | `ff_cave` | — | — |
+| `Stage.CLOUD_SEA_OF_ALREST` | `xeno_alst` | — | `alrest` |
+| `Stage.MISHIMA_DOJO` | `demon_dojo` | — | — |
+| `Stage.HOLLOW_BASTION` | `trail_castle` | — | `hb` |
 
 ---
 
@@ -50,10 +162,10 @@ OpenSmash-Ultimate supports choosing any stage's **Normal**, **Battlefield**, or
 Example:
 ```python
 match = ult.MatchConfig(
-    p1="fox",
-    p2="falco",
-    stage="mario_castle64",
-    form="omega",         # or ult.StageForm.OMEGA / "battlefield" / "bf"
+    p1=ult.Fighter.FOX,
+    p2=ult.Fighter.FALCO,
+    stage=ult.Stage.HOLLOW_BASTION,
+    form=ult.StageForm.OMEGA,  # or "omega", "battlefield", "bf", "normal"
 )
 ```
 
@@ -63,7 +175,7 @@ match = ult.MatchConfig(
 
 **Not currently supported by OpenSmash-Ultimate's `SSBU_DEBUG_MATCH`.**
 
-OpenSmash's debug-match parser (`runtime/fight_test.h`) overrides fighters, costumes, player types, CPU levels, name tags, stage, form, hazards, items, stocks, time limit, and RNG seed — it does **not** have a `bgm=` parameter. Matches therefore play whichever track the stage / My Music settings select (or use `mute=True` / `SSBU_VOLUME=0` for silent headless runs).
+OpenSmash's debug-match parser (`runtime/fight_test.h`) overrides fighters, costumes, player types, CPU levels, name tags, stage, form, hazards, items, stocks, time limit, and RNG seed — it does **not** have a `bgm=` parameter. Matches therefore play whichever track the stage / My Music settings select (or silent when `mute=True`).
 
 ---
 
@@ -76,7 +188,7 @@ OpenSmash's debug-match parser (`runtime/fight_test.h`) overrides fighters, cost
 | `cpu_level` | `cpu=` | `1`–`9` (default CPU level for any CPU port) |
 | `p1_cpu_level`, `p2_cpu_level` | `cpu1=`, `cpu2=` | Optional per-port CPU level (`1`–`9`) |
 | `p1_costume`, `p2_costume` | `c1=`, `c2=` | Costume / color slot `0`–`7` (`c00`–`c07`) |
-| `stage` | `stage=` | `Stage` enum, alias, or any `ui_stage_*` name |
+| `stage` | `stage=` | Any `Stage` enum (116 stages), alias, or raw `ui_stage_*` name |
 | `form` | `form=` | `"normal"`, `"battlefield"` (`"bf"`), or `"omega"` (`StageForm`) |
 | `stocks` | `stock=` | Stock count (e.g. `3`) |
 | `time_minutes` | `time=` | Match time limit in minutes (e.g. `7`) |
@@ -88,11 +200,15 @@ OpenSmash's debug-match parser (`runtime/fight_test.h`) overrides fighters, cost
 
 ---
 
-## Fighters (All SSBU v13.0.5 Roster Entries)
+## Fighters (All 96 SSBU v13.0.5 Roster Entries)
 
-`MatchConfig(p1=..., p2=...)` accepts any value from the **Fighter Enum**, **Internal Name**, or **Accepted Aliases** columns (case-insensitive; spaces, hyphens, and `.` are ignored — e.g. `"Dr. Mario"`, `"dr_mario"`, `"doc"`, and `"mariod"` all resolve to `mariod`). Any unrecognized non-empty string also passes through verbatim for custom/modded fighters.
+`MatchConfig(p1=..., p2=...)` accepts any value from `Fighter` (aliased as `Character`), its internal name, or any alias below (case-insensitive; spaces, hyphens, and `.` are ignored). Any unrecognized non-empty string passes through verbatim for custom/modded fighters.
 
-| ID | `Fighter` Enum | Internal Name (`ui_chara_*`) | Accepted Aliases |
+> **OpenSmash notes:**
+> - **Ice Climbers**: `Fighter.POPO` / `"ice_climbers"` / `"ic"` automatically serialize as `ice_climber` (the select-screen `ui_chara_ice_climber` codename expected by `SSBU_DEBUG_MATCH`), while runtime `PlayerState.fighter_id` reports `75` (`Fighter.POPO`) / `76` (`Fighter.NANA`).
+> - **Mii Fighters**: In OpenSmash-Ultimate, selecting a Mii Fighter directly via `SSBU_DEBUG_MATCH` can crash on load because the Mii slot is chosen on the select screen.
+
+| ID | `Fighter` Enum | `ui_chara_*` (`SSBU_DEBUG_MATCH`) | Accepted Aliases |
 | :---: | :--- | :--- | :--- |
 | 0 | `Fighter.MARIO` | `mario` | — |
 | 1 | `Fighter.DONKEY_KONG` | `donkey` | `donkey_kong`, `donkeykong`, `dk` |
@@ -169,8 +285,8 @@ OpenSmash's debug-match parser (`runtime/fight_test.h`) overrides fighters, cost
 | 72 | `Fighter.MII_BRAWLER` | `miifighter` | `mii_brawler`, `miibrawler` |
 | 73 | `Fighter.MII_SWORDFIGHTER` | `miiswordsman` | `mii_swordfighter`, `miiswordfighter` |
 | 74 | `Fighter.MII_GUNNER` | `miigunner` | `mii_gunner` |
-| 75 | `Fighter.POPO` | `popo` | `ice_climbers`, `ic` |
-| 76 | `Fighter.NANA` | `nana` | — |
+| 75 | `Fighter.POPO` | `ice_climber` | `popo`, `ice_climbers`, `ice_climber`, `ic` |
+| 76 | `Fighter.NANA` | `ice_climber` | `nana` |
 | 77 | `Fighter.GIGA_BOWSER` | `koopag` | `giga_bowser`, `gigabowser` |
 | 78 | `Fighter.MII_ENEMY_F` | `miienemyf` | `mii_enemy_f` |
 | 79 | `Fighter.MII_ENEMY_S` | `miienemys` | `mii_enemy_s` |

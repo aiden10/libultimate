@@ -4,39 +4,58 @@ A clean, `libmelee`-inspired Python library for writing **Super Smash Bros. Ulti
 
 ---
 
-## How It Works
+## Highlights
 
-`libultimate` communicates with `OpenSmash-Ultimate` over a lock-step **Windows Named Pipe** (`\\.\pipe\ssbu_ipc_<worker_id>`):
-
-1. **Game + Native Bridge Mod**: `Console.run()` / `Console.launch()` starts `OpenSmash-Ultimate`'s `ssbu.exe` with the native ControlModule bridge mod loaded (`SSBU_MODS`), isolated per-worker save/shader directories, and optional auto-navigation menu sequences (`SSBU_SEQ`).
-2. **Lock-step Frame IPC (1 engine logic frame = 1 Python step)**:
-   - At the end of frame `t`, the native bridge sends a **256-byte `StatePacket`** containing both fighters' positions, velocities, percent, shield HP, `status_id`, `status_frame`, `motion_kind`, hitstun/shieldstun, stocks, jumps, facing, grounded/invulnerable/hitlag/cancel flags, observed inputs, stage ID, and match state.
-   - The engine pauses until Python replies with a **56-byte `ActionPacket`** specifying each port's mode (`PASSTHROUGH` or `OVERRIDE`), 5 logical buttons (`ATTACK`, `SPECIAL`, `JUMP`, `GUARD`, `GRAB`), main stick, and C-stick.
-   - The returned action executes on engine frame `t + 1`.
-3. **Worker Isolation**: Every `worker_id` gets its own save copy (auto-patched via `libultimate.save` so unlock/Challenge popups never interrupt matches), config files, logs, and named pipe — enabling parallel headless RL rollouts or real-time windowed play.
+- **`libmelee`-style imperative loop** (`console.run()` → `console.connect()` → `console.step()` + `PortController.flush()`) **and** high-throughput callback loops (`serve()`, `serve_matches()`).
+- **Complete SSBU v13.0.5 enums**: all **116 stages** (`Stage`) and **96 fighters** (`Fighter` / `Character`), plus `StageForm` (`NORMAL` / `BATTLEFIELD` / `OMEGA`), `ActionState`, `Button`, `Stick`, and `Port`.
+- **Combat helpers & multi-frame macros**: `player.offstage`, `player.in_hitstun`, `player.is_shielding`, `player.is_on_ledge`, `player.is_facing(opp)`, `player.distance_to_edge`, plus built-in macros (`short_hop`, `short_hop_aerial`, `smash_attack`, `up_b_recovery`, `air_dodge`, `shield_grab`, `dash_dance`).
+- **Config-in-code, machine-wide discovery, or CLI/kwargs**: define `ConsoleConfig` and `MatchConfig` once in code, save a `libultimate.toml` via `python -m libultimate init`, or override any field via kwargs / CLI flags.
+- **Fast crash detection & setup doctor**: `connect()` and `step()` fail immediately with the tail of `worker.log` if OpenSmash exits early, and `python -m libultimate check` verifies your paths and native bridge mod.
+- **Cross-platform IPC transports**: Windows Named Pipes (`\\.\pipe\ssbu_ipc_<id>`), POSIX Unix Domain Sockets (`unix:///tmp/ssbu_ipc_<id>.sock`), and cross-platform localhost TCP (`tcp://127.0.0.1:<port>`).
+- **Zero required dependencies** (pure Python stdlib); optional `[replay]` (`numpy`) and `[gym]` (`gymnasium` + `numpy`) extras.
 
 ---
 
 ## Installation
 
 ```bash
-# Editable install (core library has zero third-party dependencies)
+# Core library (zero third-party dependencies)
 pip install -e .
 
 # With .npz replay recording/validation support (numpy)
 pip install -e ".[replay]"
 
-# With development/test tools (pytest + numpy)
-pip install -e ".[dev]"
+# With Gymnasium RL environment wrapper (gymnasium + numpy)
+pip install -e ".[gym]"
+
+# Everything + dev test tools
+pip install -e ".[all,dev]"
 ```
 
-### Configuration (`ConsoleConfig` + `MatchConfig`)
+### One-Time Machine Setup & Diagnostics
 
-Define paths and runtime settings once in code with `ConsoleConfig` (or load them from a `.toml`/`.json` file, env vars, or keyword arguments — explicit keyword arguments always override `ConsoleConfig` fields):
+```bash
+# Create a user-wide config once (~/.config/libultimate/config.toml or %APPDATA%\libultimate\config.toml)
+python -m libultimate init --user --opensmash "C:\path\to\OpenSmash-Ultimate" --mods "C:\path\to\mods"
+
+# Verify OpenSmash executable, dump/modules, and native bridge mod DLL
+python -m libultimate check
+
+# Browse all 116 stages and 96 fighters from the terminal
+python -m libultimate stages --search battlefield
+python -m libultimate fighters --search ganon
+```
+
+---
+
+## Configuration (`ConsoleConfig` + `MatchConfig`)
+
+Define paths and runtime settings directly in code, auto-discover from `./libultimate.toml` / user config / env vars via `ConsoleConfig.discover()`, or pass kwargs directly (explicit kwargs always take precedence):
 
 ```python
 import libultimate as ult
 
+# Define directly in code:
 config = ult.ConsoleConfig(
     opensmash_path=r"C:\path\to\OpenSmash-Ultimate",
     mods_dir=r"C:\path\to\mods",
@@ -44,43 +63,37 @@ config = ult.ConsoleConfig(
     headless=False,
 )
 
-# Or load from a config file / environment variables:
-# config = ult.ConsoleConfig.from_file("libultimate.toml")
-# config = ult.ConsoleConfig.from_env(worker_id=0)
+# Or discover automatically from user config -> ./libultimate.toml -> env vars:
+# config = ult.ConsoleConfig.discover(worker_id=0, headless=False)
 ```
-
-Environment variable fallbacks (used whenever a path is `None`):
 
 | Setting | `ConsoleConfig` / `Console(...)` field | Environment Variable |
 |---|---|---|
 | OpenSmash-Ultimate root | `opensmash_path` | `OPENSMASH_PATH` (or `LIBULTIMATE_OPENSMASH_PATH`) |
-| Explicit `ssbu.exe` path | `exe` | `LIBULTIMATE_EXE` |
+| Explicit executable | `exe` | `LIBULTIMATE_EXE` |
 | Native bridge mods folder | `mods_dir` | `LIBULTIMATE_MODS_DIR` |
 | Isolated worker data root | `worker_root` | `LIBULTIMATE_WORKERS_DIR` |
+| IPC endpoint / transport | `endpoint` / `pipe_name` | `LIBULTIMATE_IPC_ENDPOINT` |
 
 ---
 
 ## Quickstart (`libmelee`-Style Imperative Loop)
 
-Both plain strings (`"fox"`, `"battlefield"`, `"fd"`) and typed enums (`Fighter.FOX`, `Stage.BATTLEFIELD`) work in `MatchConfig`:
+Both plain strings (`"fox"`, `"hollow bastion"`, `"omega"`) and global enums (`Fighter.FOX`, `Stage.HOLLOW_BASTION`, `StageForm.OMEGA`) work in `MatchConfig`:
 
 ```python
 import libultimate as ult
 
-config = ult.ConsoleConfig(
-    opensmash_path=r"C:\path\to\OpenSmash-Ultimate",
-    mods_dir=r"C:\path\to\mods",
-    worker_id=0,
-    headless=False,
-)
+config = ult.ConsoleConfig.discover(worker_id=0, headless=False)
 
 match = ult.MatchConfig(
-    p1="fox",
-    p2="mario",
-    p1_type="human",   # Use "human" for any port driven by IPC override
+    p1=ult.Fighter.FOX,
+    p2=ult.Fighter.MARIO,
+    p1_type="human",                # Use "human" for any port driven by IPC override
     p2_type="cpu",
     cpu_level=9,
-    stage="battlefield",
+    stage=ult.Stage.BATTLEFIELD,    # Or "battlefield", "fd", Stage.HOLLOW_BASTION, etc.
+    form=ult.StageForm.NORMAL,      # NORMAL, BATTLEFIELD ("bf"), or OMEGA
     stocks=3,
     time_minutes=7,
 )
@@ -95,49 +108,39 @@ with ult.Console(config) as console:
         if state.is_results:
             break
         if not state.in_game:
-            p1.passthrough()
+            p1.cancel_macro().passthrough().flush()
+            continue
+
+        # Finish any in-progress multi-frame macro first
+        if p1.step_macro():
             p1.flush()
             continue
 
         me = state.p1
-        opp = state.p2
         p1.release_all()
 
         if me.offstage:
-            # Recover toward center stage
             dx = -1.0 if me.x > 0 else 1.0
-            p1.tilt_analog(ult.Stick.MAIN, dx, 1.0)
-            p1.press_button(ult.Button.SPECIAL)
+            p1.queue_macro(ult.up_b_recovery(dx)).step_macro()
+        elif state.distance < 18.0 and me.grounded:
+            p1.queue_macro(ult.short_hop_aerial(attack_x=1.0 if state.dx() > 0 else -1.0)).step_macro()
         else:
-            dx = 1.0 if opp.x > me.x else -1.0
-            p1.tilt_analog(ult.Stick.MAIN, dx, 0.0)
-            if state.distance < 18.0:
-                p1.press_button(ult.Button.ATTACK)
+            p1.tilt_analog(ult.Stick.MAIN, 1.0 if state.dx() > 0 else -1.0, 0.0)
 
         p1.flush()
 ```
 
-You can also pass kwargs directly without `ConsoleConfig` (or override individual fields from a shared config):
-
-```python
-# Direct kwargs
-console = ult.Console(worker_id=0, opensmash_path=r"C:\path\to\OpenSmash-Ultimate", mods_dir=r"C:\path\to\mods")
-
-# Shared config with per-worker override
-console = ult.Console(config, worker_id=4)
-```
-
-### Stick & Port Conventions (vs. `libmelee`)
+### Conventions (vs. `libmelee`)
 
 - **Sticks are signed `[-1.0, +1.0]`** with `(0.0, 0.0)` as neutral (unlike `libmelee`'s `[0.0, 1.0]` GameCube range).
 - **Ports are 0-indexed**: use `Port.P1` (`0`) and `Port.P2` (`1`) everywhere (`state.players[Port.P1]`, `state.p1`, `console.controller(Port.P1)`, `state.winner_port`).
-- **Two-player self-play**: attach both `p1 = console.controller(Port.P1)` and `p2 = console.controller(Port.P2)`. Calling `p1.flush()` stages P1; calling `p2.flush()` transmits one combined 56-byte `ActionPacket` for the frame.
+- **Two-player self-play**: attach both `p1 = console.controller(Port.P1)` and `p2 = console.controller(Port.P2)`. Calling `p1.flush()` stages P1; calling `p2.flush()` transmits one combined 56-byte `ActionPacket`.
 
 ---
 
-## High-Throughput Callback API (RL / Batch Evaluation)
+## High-Throughput Callback API & Gymnasium Wrapper
 
-`Console.serve()` and `Console.serve_matches()` remain fully supported for headless multi-match rollouts:
+### Callback API (`serve_matches`)
 
 ```python
 import libultimate as ult
@@ -149,46 +152,61 @@ matches = [
 
 def policy(state: ult.GameState):
     if not state.in_game:
-        return None  # passthrough
+        return None
     ctrl = ult.Controller()
-    dx = 1.0 if state.p2.x > state.p1.x else -1.0
-    ctrl.override(ult.Port.P1, stick_x=dx, buttons=ult.Button.ATTACK if state.distance < 20.0 else 0)
+    ctrl.override(ult.Port.P1, stick_x=1.0 if state.dx() > 0 else -1.0)
     return ctrl
 
-with ult.Console(worker_id=10) as console:
-    records = console.serve_matches(policy, matches=matches, launch_kwargs={"headless": True})
+with ult.Console(ult.ConsoleConfig.discover(worker_id=10, headless=True)) as console:
+    records = console.serve_matches(policy, matches=matches)
     for rec in records:
         print(f"match={rec.match_id} winner={rec.winner_port} frames={rec.packet_count}")
+```
+
+### Optional Gymnasium Environment (`libultimate.gym`)
+
+```python
+from libultimate.gym import UltimateEnv
+import libultimate as ult
+
+env = UltimateEnv(
+    config=ult.ConsoleConfig.discover(worker_id=20),
+    match=ult.MatchConfig(p1=ult.Fighter.FOX, p2=ult.Fighter.MARIO, stage=ult.Stage.FINAL_DESTINATION),
+    headless=True,
+)
+obs, info = env.reset(seed=42)
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+env.close()
 ```
 
 ---
 
 ## Stages, Stage Forms, Fighters & Match Options
 
-You don't need to memorize internal SSBU codenames like `"end"`, `"koopa"`, or `"jack"` — `MatchConfig` accepts friendly English names, common shortcuts, raw internal names, or typed enums:
+See **[docs/REFERENCE.md](docs/REFERENCE.md)** for the complete reference of all **116 `Stage` enum members**, **96 `Fighter` enum members**, stage forms (`normal`, `battlefield`, `omega`), costumes, item levels, and `MatchConfig` fields (note: OpenSmash-Ultimate's `SSBU_DEBUG_MATCH` does not currently support overriding music/BGM).
 
-- **Legal stages (with verified geometry / `player.offstage`)**:
-  `"battlefield"` (`battle_field`), `"small_battlefield"` (`battle_field_s`), `"final_destination"` / `"fd"` (`end`), `"pokemon_stadium_2"` / `"ps2"` (`poke_stadium2`), `"smashville"` (`animal_village`). Any other SSBU `ui_stage_<name>` (e.g. `"animal_city"`, `"mario_castle64"`) also works verbatim.
-- **Stage forms**: `form="normal"`, `form="battlefield"` (`"bf"`), or `form="omega"` (`StageForm.NORMAL` / `BATTLEFIELD` / `OMEGA`).
-- **Costumes & rules**: `p1_costume=0..7`, `p2_costume=0..7`, `items="off"|"low"|"on"|"high"|0..4`, `hazards=True|False`, `p1_tag`/`p2_tag`.
-- **Music / BGM**: OpenSmash-Ultimate's `SSBU_DEBUG_MATCH` does not currently expose a track/BGM override; matches use the stage's default / My Music selection.
+---
 
-See **[docs/REFERENCE.md](docs/REFERENCE.md)** for the full table of all 96 fighters, aliases, stage bounds, forms, and `MatchConfig` options.
+## Cross-Platform Support
+
+- **Windows**: Default Win32 Named Pipes (`\\.\pipe\ssbu_ipc_<id>`), matches OpenSmash-Ultimate's primary Windows build.
+- **Linux / macOS**: `Console` automatically resolves `build-linux/ssbu` / `build-mac/ssbu` and uses POSIX Unix Domain Sockets (`/tmp/ssbu_ipc_<id>.sock`), or pass `endpoint="tcp://127.0.0.1:<port>"` on any OS (including WSL2 → Windows). Note that your native bridge mod also needs to be built for the target OS and transport.
 
 ---
 
 ## Examples
 
-See [examples/](file:///C:/Users/aiden/Documents/libultimate/examples/):
-- [basic_bot.py](file:///C:/Users/aiden/Documents/libultimate/examples/basic_bot.py) — imperative `step()` + `PortController` bot
-- [items_match.py](file:///C:/Users/aiden/Documents/libultimate/examples/items_match.py) — casual match with `items="high"`, stage hazards, and costumes
-- [human_vs_bot.py](file:///C:/Users/aiden/Documents/libultimate/examples/human_vs_bot.py) — windowed human (P1) vs. scripted bot (P2)
-- [multi_match_callback.py](file:///C:/Users/aiden/Documents/libultimate/examples/multi_match_callback.py) — headless batch run with `serve_matches`
-- [record_and_replay.py](file:///C:/Users/aiden/Documents/libultimate/examples/record_and_replay.py) — recording, validating, and replaying `.npz` episodes
+See [examples/](examples/):
+- [basic_bot.py](examples/basic_bot.py) — imperative `step()`, `PortController`, combat helpers, and macros
+- [items_match.py](examples/items_match.py) — casual match with `items="high"`, stage hazards, and costumes
+- [human_vs_bot.py](examples/human_vs_bot.py) — windowed human (P1) vs. scripted bot (P2)
+- [multi_match_callback.py](examples/multi_match_callback.py) — headless batch run with `serve_matches`
+- [record_and_replay.py](examples/record_and_replay.py) — recording, validating, and replaying `.npz` episodes
+- [gym_env.py](examples/gym_env.py) — Gymnasium RL loop using `libultimate.gym.UltimateEnv`
 
 ## Running Tests
 
-All unit and Windows named-pipe integration tests run offline using an in-process mock engine client on randomized test pipes:
+All unit, macro, config, doctor, Gymnasium, TCP, and Windows named-pipe tests run offline using an in-process mock engine client:
 
 ```bash
 pytest

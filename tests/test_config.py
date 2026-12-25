@@ -177,3 +177,53 @@ def test_match_config_helpers():
     assert "stock=2" in line
     assert "cpu=8" in line
     assert "stage=poke_stadium2" in line
+
+
+def test_console_config_save_and_discover_precedence(monkeypatch, tmp_path):
+    user_cfg_path = tmp_path / "user" / "config.toml"
+    proj_dir = tmp_path / "proj"
+    proj_dir.mkdir()
+    proj_cfg_path = proj_dir / "libultimate.toml"
+
+    # Save user-level config
+    ult.ConsoleConfig(
+        opensmash_path=str(tmp_path / "UserOpenSmash"),
+        mods_dir=str(tmp_path / "UserMods"),
+        worker_id=3,
+        headless=True,
+    ).save(user_cfg_path)
+
+    # Save project-level config overriding mods_dir & worker_id
+    ult.ConsoleConfig(
+        mods_dir=str(tmp_path / "ProjMods"),
+        worker_id=7,
+    ).save(proj_cfg_path)
+
+    monkeypatch.setattr(ult.ConsoleConfig, "default_user_config_path", classmethod(lambda cls: user_cfg_path))
+    monkeypatch.delenv("OPENSMASH_PATH", raising=False)
+    monkeypatch.delenv("LIBULTIMATE_OPENSMASH_PATH", raising=False)
+    monkeypatch.delenv("LIBULTIMATE_MODS_DIR", raising=False)
+    monkeypatch.delenv("LIBULTIMATE_EXE", raising=False)
+    monkeypatch.delenv("LIBULTIMATE_WORKERS_DIR", raising=False)
+    monkeypatch.delenv("LIBULTIMATE_IPC_ENDPOINT", raising=False)
+
+    # User + project merge cleanly
+    cfg = ult.ConsoleConfig.discover(cwd=proj_dir)
+    assert cfg.opensmash_path == str(tmp_path / "UserOpenSmash")
+    assert cfg.mods_dir == str(tmp_path / "ProjMods")
+    assert cfg.worker_id == 7
+    assert cfg.headless is True
+
+    # Env vars override project config, and explicit kwargs override env vars
+    monkeypatch.setenv("LIBULTIMATE_MODS_DIR", str(tmp_path / "EnvMods"))
+    cfg2 = ult.ConsoleConfig.discover(cwd=proj_dir, worker_id=99)
+    assert cfg2.mods_dir == str(tmp_path / "EnvMods")
+    assert cfg2.worker_id == 99
+
+    # JSON save round-trip
+    json_out = tmp_path / "saved.json"
+    cfg2.save(json_out)
+    reloaded = ult.ConsoleConfig.from_file(json_out)
+    assert reloaded.worker_id == 99
+    assert reloaded.mods_dir == str(tmp_path / "EnvMods")
+

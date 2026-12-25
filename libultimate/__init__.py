@@ -1,9 +1,13 @@
 """libultimate: Python API for Super Smash Bros. Ultimate via OpenSmash-Ultimate."""
 from __future__ import annotations
 
-import sys
-
 from .config import ConsoleConfig
+from .console import (
+    ConfigurationError,
+    Console,
+    MatchRecord,
+    run_match,
+)
 from .controller import (
     Controller,
     ControllerAction,
@@ -11,11 +15,19 @@ from .controller import (
     clamp,
     make_action_packet,
 )
+from .doctor import CheckItem, SetupReport, check_setup
 from .enums import (
+    ATTACK_STATUS_IDS,
+    DAMAGE_STATUS_IDS,
+    DODGE_STATUS_IDS,
     FIGHTER_ID_TO_NAME,
     FIGHTER_NAME_TO_ID,
+    GUARD_STATUS_IDS,
+    SMASH_STATUS_IDS,
+    STAGE_ENUM_BY_ID,
     STAGE_ID_MAP,
     STAGE_NAME_BY_ID,
+    VERIFIED_STAGE_IDS,
     ActionFlags,
     ActionState,
     Button,
@@ -47,6 +59,22 @@ from .gamestate import (
     unpack_fighter,
     unpack_state_packet,
 )
+from .macros import (
+    InputMacro,
+    MacroRunner,
+    MacroStep,
+    air_dodge,
+    dash_dance,
+    full_hop,
+    hold_button,
+    shield_grab,
+    short_hop,
+    short_hop_aerial,
+    smash_attack,
+    tilt_attack,
+    up_b_recovery,
+    wait_frames,
+)
 from .match import (
     DEFAULT_MENU_SEQUENCE,
     MatchConfig,
@@ -63,19 +91,21 @@ from .stages import (
     distance_to_edge,
     get_stage_bounds,
     get_stage_info,
+    has_stage_geometry,
     resolve_stage,
     resolve_stage_enum,
 )
+from .transport import (
+    IPCTransport,
+    ProcessExitedError,
+    TcpTransport,
+    UnixSocketTransport,
+    WindowsPipeTransport,
+    default_endpoint,
+    make_transport,
+)
 
-__version__ = "0.1.0"
-
-if sys.platform == "win32":
-    from .console import (
-        ConfigurationError,
-        Console,
-        MatchRecord,
-        run_match,
-    )
+__version__ = "0.2.0"
 
 try:
     from .replay import (
@@ -100,6 +130,7 @@ __all__ = [
     "Console",
     "ConsoleConfig",
     "ConfigurationError",
+    "ProcessExitedError",
     "PortController",
     "Controller",
     "ControllerAction",
@@ -108,6 +139,17 @@ __all__ = [
     "PlayerState",
     "MatchConfig",
     "MatchRecord",
+    # Diagnostics
+    "CheckItem",
+    "SetupReport",
+    "check_setup",
+    # Transports
+    "IPCTransport",
+    "WindowsPipeTransport",
+    "UnixSocketTransport",
+    "TcpTransport",
+    "default_endpoint",
+    "make_transport",
     # Enums
     "Port",
     "Stick",
@@ -122,9 +164,16 @@ __all__ = [
     "Stage",
     "StageForm",
     "StateFlags",
-    # Fighter & stage helpers
+    # Status sets & lookup tables
+    "DAMAGE_STATUS_IDS",
+    "GUARD_STATUS_IDS",
+    "DODGE_STATUS_IDS",
+    "SMASH_STATUS_IDS",
+    "ATTACK_STATUS_IDS",
     "FIGHTER_ID_TO_NAME",
     "FIGHTER_NAME_TO_ID",
+    "VERIFIED_STAGE_IDS",
+    "STAGE_ENUM_BY_ID",
     "STAGE_ID_MAP",
     "STAGE_NAME_BY_ID",
     "STAGES",
@@ -137,10 +186,26 @@ __all__ = [
     "resolve_stage",
     "resolve_stage_enum",
     "resolve_stage_form",
+    "has_stage_geometry",
     "get_stage_info",
     "get_stage_bounds",
     "compute_is_offstage",
     "distance_to_edge",
+    # Macros
+    "MacroStep",
+    "InputMacro",
+    "MacroRunner",
+    "wait_frames",
+    "hold_button",
+    "short_hop",
+    "full_hop",
+    "short_hop_aerial",
+    "smash_attack",
+    "tilt_attack",
+    "up_b_recovery",
+    "air_dodge",
+    "shield_grab",
+    "dash_dance",
     # Match / menu helpers
     "DEFAULT_MENU_SEQUENCE",
     "build_debug_match",

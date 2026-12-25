@@ -1,20 +1,23 @@
-"""Launch and drive OpenSmash-Ultimate workers over the named-pipe IPC bridge.
+"""Launch and drive OpenSmash-Ultimate workers over lock-step IPC.
 
 Supports both:
   1. A libmelee-style imperative loop (``console.run()`` -> ``console.connect()`` ->
      ``console.step()`` + ``controller.flush()`` / ``console.send()``).
   2. High-throughput callback loops (``console.serve(policy)`` and
      ``console.serve_matches(policy, matches=...)``).
+
+Transports supported:
+  * Windows Named Pipes (default on Windows: ``\\\\.\\pipe\\ssbu_ipc_<id>``)
+  * POSIX Unix Domain Sockets (default on Linux/macOS: ``/tmp/ssbu_ipc_<id>.sock``)
+  * Local TCP sockets on any OS (``tcp://127.0.0.1:<port>``)
 """
 from __future__ import annotations
 
-import ctypes
-import ctypes.wintypes as wt
 import os
 import random
 import shutil
 import subprocess
-import time
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Set, Union
@@ -37,67 +40,7 @@ from .match import (
     format_match_entry,
 )
 from .save import complete_worker_save
-
-if os.name != "nt":
-    raise ImportError("libultimate.console currently supports Windows named pipes only")
-
-_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-FILE_FLAG_OVERLAPPED = 0x40000000
-PIPE_ACCESS_DUPLEX = 0x00000003
-PIPE_TYPE_BYTE = 0x00000000
-PIPE_READMODE_BYTE = 0x00000000
-PIPE_WAIT = 0x00000000
-PIPE_UNLIMITED_INSTANCES = 255
-ERROR_IO_PENDING = 997
-ERROR_PIPE_CONNECTED = 535
-ERROR_BROKEN_PIPE = 109
-ERROR_NO_DATA = 232
-WAIT_OBJECT_0 = 0
-WAIT_TIMEOUT = 0x102
-INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-
-
-class OVERLAPPED(ctypes.Structure):
-    _fields_ = [
-        ("Internal", ctypes.c_size_t),
-        ("InternalHigh", ctypes.c_size_t),
-        ("Offset", wt.DWORD),
-        ("OffsetHigh", wt.DWORD),
-        ("hEvent", wt.HANDLE),
-    ]
-
-
-_k32.CreateNamedPipeA.argtypes = [
-    wt.LPCSTR, wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, ctypes.c_void_p,
-]
-_k32.CreateNamedPipeA.restype = wt.HANDLE
-_k32.ConnectNamedPipe.argtypes = [wt.HANDLE, ctypes.POINTER(OVERLAPPED)]
-_k32.ConnectNamedPipe.restype = wt.BOOL
-_k32.ReadFile.argtypes = [
-    wt.HANDLE, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.POINTER(OVERLAPPED),
-]
-_k32.ReadFile.restype = wt.BOOL
-_k32.WriteFile.argtypes = [
-    wt.HANDLE, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.POINTER(OVERLAPPED),
-]
-_k32.WriteFile.restype = wt.BOOL
-_k32.GetOverlappedResult.argtypes = [
-    wt.HANDLE, ctypes.POINTER(OVERLAPPED), ctypes.POINTER(wt.DWORD), wt.BOOL,
-]
-_k32.GetOverlappedResult.restype = wt.BOOL
-_k32.CreateEventW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.BOOL, wt.LPCWSTR]
-_k32.CreateEventW.restype = wt.HANDLE
-_k32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
-_k32.WaitForSingleObject.restype = wt.DWORD
-_k32.ResetEvent.argtypes = [wt.HANDLE]
-_k32.ResetEvent.restype = wt.BOOL
-_k32.CancelIo.argtypes = [wt.HANDLE]
-_k32.CancelIo.restype = wt.BOOL
-_k32.DisconnectNamedPipe.argtypes = [wt.HANDLE]
-_k32.DisconnectNamedPipe.restype = wt.BOOL
-_k32.CloseHandle.argtypes = [wt.HANDLE]
-_k32.CloseHandle.restype = wt.BOOL
+from .transport import IPCTransport, ProcessExitedError, make_transport
 
 
 class ConfigurationError(FileNotFoundError):
@@ -157,14 +100,40 @@ def _bundled_mods_dir() -> Optional[Path]:
     return None
 
 
-class Console:
-    """Launches one OpenSmash-Ultimate worker and serves its lock-step named pipe.
+def _resolve_platform_exe(opensmash_root: Path) -> Path:
+    """Locate the platform-appropriate OpenSmash executable under ``opensmash_root``."""
+    if sys.platform == "win32":
+        candidates = (
+            opensmash_root / "build" / "ssbu.exe",
+            opensmash_root / "ssbu.exe",
+        )
+    elif sys.platform == "darwin":
+        candidates = (
+            opensmash_root / "build-mac" / "ssbu",
+            opensmash_root / "build" / "ssbu",
+            opensmash_root / "ssbu",
+        )
+    else:
+        candidates = (
+            opensmash_root / "build-linux" / "ssbu",
+            opensmash_root / "build" / "ssbu",
+            opensmash_root / "ssbu",
+        )
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return candidates[0]
 
-    Paths can be provided explicitly or configured via environment variables:
+
+class Console:
+    """Launches one OpenSmash-Ultimate worker and serves its lock-step IPC endpoint.
+
+    Configure via :class:`ConsoleConfig`, keyword arguments, or environment variables:
       * ``OPENSMASH_PATH`` (or ``LIBULTIMATE_OPENSMASH_PATH``): OpenSmash-Ultimate root dir
-      * ``LIBULTIMATE_EXE``: explicit path to ``ssbu.exe``
+      * ``LIBULTIMATE_EXE``: explicit path to ``ssbu.exe`` / ``ssbu``
       * ``LIBULTIMATE_MODS_DIR``: directory containing the native ControlModule bridge mod
       * ``LIBULTIMATE_WORKERS_DIR``: base directory for isolated per-worker save/cache dirs
+      * ``LIBULTIMATE_IPC_ENDPOINT``: optional IPC endpoint (pipe, ``unix://...``, or ``tcp://...``)
     """
 
     def __init__(
@@ -184,6 +153,7 @@ class Console:
         read_timeout: Optional[float] = None,
         connect_timeout: Optional[float] = None,
         pipe_name: Optional[str] = None,
+        endpoint: Optional[str] = None,
     ):
         if isinstance(worker_id, ConsoleConfig):
             if config is not None:
@@ -196,7 +166,7 @@ class Console:
 
         self.worker_id = int(cfg.worker_id if worker_id is None else worker_id)
 
-        # Resolve OpenSmash-Ultimate root and ssbu.exe
+        # Resolve OpenSmash-Ultimate root and executable
         ai_root_arg = ssbu_ai_root if ssbu_ai_root is not None else cfg.ssbu_ai_root
         explicit_ai_root = Path(ai_root_arg) if ai_root_arg is not None else None
         self.ssbu_ai_root = explicit_ai_root or Path(__file__).resolve().parent.parent
@@ -218,9 +188,10 @@ class Console:
         elif env_opensmash:
             resolved_root = Path(env_opensmash)
         elif resolved_exe is not None:
+            parent_name = resolved_exe.parent.name.lower()
             resolved_root = (
                 resolved_exe.parent.parent
-                if resolved_exe.parent.name.lower() == "build"
+                if parent_name in ("build", "build-linux", "build-mac")
                 else resolved_exe.parent
             )
         else:
@@ -228,13 +199,7 @@ class Console:
 
         self.ssbu_root: Path = resolved_root
         self.opensmash_path: Path = resolved_root
-
-        if resolved_exe is not None:
-            self.exe = resolved_exe
-        else:
-            direct_exe = self.ssbu_root / "ssbu.exe"
-            build_exe = self.ssbu_root / "build" / "ssbu.exe"
-            self.exe = direct_exe if direct_exe.is_file() and not build_exe.is_file() else build_exe
+        self.exe: Path = resolved_exe if resolved_exe is not None else _resolve_platform_exe(self.ssbu_root)
 
         # Resolve mods directory (explicit -> config -> env -> bundled -> legacy ssbu_ai_root -> opensmash/mods)
         env_mods = os.environ.get("LIBULTIMATE_MODS_DIR")
@@ -277,10 +242,21 @@ class Console:
             cfg.connect_timeout if connect_timeout is None else connect_timeout
         )
 
-        pipe_arg = pipe_name if pipe_name is not None else cfg.pipe_name
-        self.pipe_name = pipe_arg if pipe_arg is not None else rf"\\.\pipe\ssbu_ipc_{self.worker_id}"
-        self._pipe = INVALID_HANDLE_VALUE
-        self._event = None
+        # Resolve transport endpoint
+        ep_arg = (
+            endpoint
+            if endpoint is not None
+            else (
+                pipe_name
+                if pipe_name is not None
+                else (
+                    cfg.endpoint
+                    if cfg.endpoint is not None
+                    else (cfg.pipe_name if cfg.pipe_name is not None else os.environ.get("LIBULTIMATE_IPC_ENDPOINT"))
+                )
+            )
+        )
+        self._transport: IPCTransport = make_transport(ep_arg, worker_id=self.worker_id)
         self._proc: Optional[subprocess.Popen] = None
         self._log_file = None
         self.log_path: Optional[Path] = None
@@ -298,6 +274,44 @@ class Console:
         self._pending_frame: Optional[int] = None
         self._pending_flags: int = int(ActionFlags.NONE)
         self._shutdown_sent: bool = False
+
+    @property
+    def endpoint(self) -> str:
+        """Active IPC endpoint string (Windows pipe name, Unix socket path, or ``tcp://...``)."""
+        return self._transport.endpoint
+
+    @property
+    def pipe_name(self) -> str:
+        """Backwards-compatible alias for :attr:`endpoint`."""
+        return self._transport.endpoint
+
+    # ---- diagnostics & crash detection ------------------------------------
+    def tail_log(self, lines: int = 30) -> str:
+        """Return the last ``lines`` lines of this worker's log file (empty string if absent)."""
+        if self.log_path is None or not self.log_path.is_file():
+            return ""
+        try:
+            if self._log_file is not None:
+                self._log_file.flush()
+        except Exception:
+            pass
+        try:
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        split = text.splitlines()
+        return "\n".join(split[-max(1, int(lines)) :])
+
+    def _check_process_alive(self) -> None:
+        if self._proc is None:
+            return
+        rc = self._proc.poll()
+        if rc is not None:
+            raise ProcessExitedError(
+                rc,
+                f"OpenSmash worker (worker_id={self.worker_id}) exited unexpectedly with code {rc}",
+                log_tail=self.tail_log(25),
+            )
 
     # ---- controller registration (libmelee-style API) ---------------------
     def controller(self, port: Union[Port, int] = Port.P1) -> PortController:
@@ -333,122 +347,33 @@ class Console:
             return True
         return False
 
-    # ---- named pipe -------------------------------------------------------
-    def create_pipe(self) -> None:
-        if self._pipe != INVALID_HANDLE_VALUE:
-            return
-        handle = _k32.CreateNamedPipeA(
-            self.pipe_name.encode("ascii"),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            PIPE_UNLIMITED_INSTANCES,
-            4096,
-            4096,
-            0,
-            None,
-        )
-        if handle == INVALID_HANDLE_VALUE or not handle:
-            err = ctypes.get_last_error()
-            raise OSError(err, f"CreateNamedPipeA({self.pipe_name}) failed")
-        self._pipe = handle
-        self._event = _k32.CreateEventW(None, True, False, None)
-        if not self._event:
-            err = ctypes.get_last_error()
-            self.close()
-            raise OSError(err, "CreateEventW failed")
+    # ---- transport lifecycle ----------------------------------------------
+    def open_transport(self) -> None:
+        """Bind and start listening on the configured IPC endpoint."""
+        self._transport.listen()
 
-    def _wait_event(self, timeout: float, what: str) -> None:
-        ms = max(1, int(timeout * 1000))
-        w = _k32.WaitForSingleObject(self._event, ms)
-        if w == WAIT_TIMEOUT:
-            _k32.CancelIo(self._pipe)
-            raise TimeoutError(f"timed out waiting for {what} ({timeout:.1f}s)")
-        if w != WAIT_OBJECT_0:
-            err = ctypes.get_last_error()
-            _k32.CancelIo(self._pipe)
-            raise OSError(err, f"WaitForSingleObject failed while waiting for {what}")
+    def create_pipe(self) -> None:
+        """Backwards-compatible alias for :meth:`open_transport`."""
+        self.open_transport()
 
     def connect(self, timeout: Optional[float] = None) -> bool:
-        """Wait for the OpenSmash native bridge client to connect to the named pipe."""
-        self.create_pipe()
-        timeout = self.connect_timeout if timeout is None else float(timeout)
-        ov = OVERLAPPED()
-        ov.hEvent = self._event
-        _k32.ResetEvent(self._event)
-        ok = _k32.ConnectNamedPipe(self._pipe, ctypes.byref(ov))
-        if ok:
-            return True
-        err = ctypes.get_last_error()
-        if err == ERROR_PIPE_CONNECTED:
-            return True
-        if err != ERROR_IO_PENDING:
-            raise OSError(err, "ConnectNamedPipe failed")
-        self._wait_event(timeout, "IPC client connection")
-        got = wt.DWORD(0)
-        if not _k32.GetOverlappedResult(self._pipe, ctypes.byref(ov), ctypes.byref(got), True):
-            err = ctypes.get_last_error()
-            if err not in (ERROR_PIPE_CONNECTED, ERROR_BROKEN_PIPE):
-                raise OSError(err, "GetOverlappedResult(ConnectNamedPipe) failed")
+        """Wait for the OpenSmash native bridge client to connect to the IPC endpoint.
+
+        Fails fast with :class:`ProcessExitedError` if the launched OpenSmash process exits
+        before connecting.
+        """
+        self.open_transport()
+        eff_timeout = self.connect_timeout if timeout is None else float(timeout)
+        self._transport.accept(eff_timeout, check_alive=self._check_process_alive)
         return True
 
     def _read_exact(self, n: int, timeout: Optional[float] = None) -> Optional[bytes]:
-        timeout = self.read_timeout if timeout is None else float(timeout)
-        deadline = time.monotonic() + timeout
-        out = bytearray()
-        while len(out) < n:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"timed out reading {n} bytes ({len(out)} received)")
-            buf = ctypes.create_string_buffer(n - len(out))
-            got = wt.DWORD(0)
-            ov = OVERLAPPED()
-            ov.hEvent = self._event
-            _k32.ResetEvent(self._event)
-            ok = _k32.ReadFile(self._pipe, buf, n - len(out), ctypes.byref(got), ctypes.byref(ov))
-            if not ok:
-                err = ctypes.get_last_error()
-                if err in (ERROR_BROKEN_PIPE, ERROR_NO_DATA):
-                    return None if not out else bytes(out)
-                if err != ERROR_IO_PENDING:
-                    raise OSError(err, "ReadFile failed")
-                self._wait_event(remaining, "IPC state packet")
-                if not _k32.GetOverlappedResult(self._pipe, ctypes.byref(ov), ctypes.byref(got), True):
-                    err2 = ctypes.get_last_error()
-                    if err2 in (ERROR_BROKEN_PIPE, ERROR_NO_DATA):
-                        return None if not out else bytes(out)
-                    raise OSError(err2, "GetOverlappedResult(ReadFile) failed")
-            chunk = buf.raw[:got.value]
-            if not chunk:
-                return None if not out else bytes(out)
-            out.extend(chunk)
-        return bytes(out)
+        eff_timeout = self.read_timeout if timeout is None else float(timeout)
+        return self._transport.read_exact(n, eff_timeout, check_alive=self._check_process_alive)
 
     def _write_all(self, data: bytes, timeout: Optional[float] = None) -> None:
-        timeout = self.read_timeout if timeout is None else float(timeout)
-        deadline = time.monotonic() + timeout
-        sent = 0
-        while sent < len(data):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("timed out writing ActionPacket")
-            chunk = data[sent:]
-            buf = ctypes.create_string_buffer(chunk, len(chunk))
-            wrote = wt.DWORD(0)
-            ov = OVERLAPPED()
-            ov.hEvent = self._event
-            _k32.ResetEvent(self._event)
-            ok = _k32.WriteFile(self._pipe, buf, len(chunk), ctypes.byref(wrote), ctypes.byref(ov))
-            if not ok:
-                err = ctypes.get_last_error()
-                if err != ERROR_IO_PENDING:
-                    raise OSError(err, "WriteFile failed")
-                self._wait_event(remaining, "IPC action packet")
-                if not _k32.GetOverlappedResult(self._pipe, ctypes.byref(ov), ctypes.byref(wrote), True):
-                    err2 = ctypes.get_last_error()
-                    raise OSError(err2, "GetOverlappedResult(WriteFile) failed")
-            if wrote.value == 0:
-                raise OSError("WriteFile wrote 0 bytes")
-            sent += wrote.value
+        eff_timeout = self.read_timeout if timeout is None else float(timeout)
+        self._transport.write_all(data, eff_timeout, check_alive=self._check_process_alive)
 
     # ---- filesystem / process launch -------------------------------------
     def prepare_worker_dirs(self, *, skip_shader_cache: bool = False) -> None:
@@ -494,7 +419,7 @@ class Console:
         env = {k: v for k, v in os.environ.items() if not k.startswith("SSBU_")}
         env.update({
             "SSBU_WORKER_ID": str(self.worker_id),
-            "SSBU_IPC_ENDPOINT": self.pipe_name,
+            "SSBU_IPC_ENDPOINT": self.endpoint,
             "SSBU_MODS": str(self.mods_dir.resolve()),
             "SSBU_DATA_ROOT": str(self.worker_root.resolve()),
             "SSBU_HEADLESS": "1" if headless else "0",
@@ -535,13 +460,14 @@ class Console:
         if not self.exe.is_file():
             raise ConfigurationError(
                 f"OpenSmash executable not found at {self.exe}. "
-                "Pass opensmash_path=... / exe=... to Console(...) or set the OPENSMASH_PATH "
-                "(or LIBULTIMATE_EXE) environment variable."
+                "Pass opensmash_path=... / exe=... via ConsoleConfig or Console(...), "
+                "or set OPENSMASH_PATH / LIBULTIMATE_EXE (run `python -m libultimate check` to diagnose)."
             )
         if not self.mods_dir.is_dir():
             raise ConfigurationError(
                 f"Native bridge mods directory not found at {self.mods_dir}. "
-                "Pass mods_dir=... to Console(...) or set the LIBULTIMATE_MODS_DIR environment variable."
+                "Pass mods_dir=... via ConsoleConfig or Console(...), "
+                "or set LIBULTIMATE_MODS_DIR (run `python -m libultimate check` to diagnose)."
             )
 
     def launch(
@@ -617,7 +543,7 @@ class Console:
             if seq is None and debug_match is not None:
                 seq = default_menu_sequence()
 
-        self.create_pipe()
+        self.open_transport()
         env = self.build_env(
             merged_env or None,
             headless=eff_headless,
@@ -636,7 +562,8 @@ class Console:
         )
         self.log_path = self.worker_root / "worker.log"
         self._log_file = open(self.log_path, "wb")
-        args = [str(self.exe), "dump\\modules", *merged_args]
+        modules_arg = os.path.join("dump", "modules")
+        args = [str(self.exe), modules_arg, *merged_args]
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
             args,
@@ -752,14 +679,7 @@ class Console:
         auto_flush: bool = True,
         record_state: bool = False,
     ) -> Optional[GameState]:
-        """Read the next frame's :class:`GameState` from the engine (``None`` on disconnect).
-
-        If a previous frame has not yet had its ``ActionPacket`` sent:
-          * When ``auto_flush=True`` (default), any staged controller actions (or passthrough)
-            are automatically sent before reading the next frame.
-          * When ``auto_flush=False``, raises :class:`RuntimeError` to enforce strict
-            explicit ``flush()`` / ``send()`` calls.
-        """
+        """Read the next frame's :class:`GameState` from the engine (``None`` on disconnect)."""
         if self._pending_frame is not None:
             if not auto_flush:
                 raise RuntimeError(
@@ -787,7 +707,7 @@ class Console:
 
     def stop(self, wait_timeout: float = 5.0) -> None:
         """Gracefully request engine shutdown if connected, wait briefly, and release handles."""
-        if self._pipe != INVALID_HANDLE_VALUE and self._pending_frame is not None and not self._shutdown_sent:
+        if self._transport.is_open and self._pending_frame is not None and not self._shutdown_sent:
             try:
                 self.send(Controller(), flags=ActionFlags.SHUTDOWN, timeout=min(self.read_timeout, 2.0))
             except Exception:
@@ -886,7 +806,7 @@ class Console:
         launch_kwargs: Optional[dict] = None,
     ) -> List[MatchRecord]:
         """Serve a multi-match run, grouping StatePackets by clean ``match_id`` boundaries."""
-        if self._proc is None:
+        if self._proc is None and not self._transport.is_open:
             kw = dict(launch_kwargs or {})
             list_arg = None
             if match_list is not None:
@@ -1051,16 +971,7 @@ class Console:
     def close(self, terminate: bool = False) -> None:
         if terminate:
             self.terminate()
-        if self._pipe != INVALID_HANDLE_VALUE:
-            try:
-                _k32.DisconnectNamedPipe(self._pipe)
-            except Exception:
-                pass
-            _k32.CloseHandle(self._pipe)
-            self._pipe = INVALID_HANDLE_VALUE
-        if self._event:
-            _k32.CloseHandle(self._event)
-            self._event = None
+        self._transport.close()
         if self._log_file is not None:
             try:
                 self._log_file.flush()
@@ -1129,6 +1040,7 @@ def run_match(
 
 __all__ = [
     "ConfigurationError",
+    "ProcessExitedError",
     "DEFAULT_MENU_SEQUENCE",
     "Console",
     "MatchRecord",

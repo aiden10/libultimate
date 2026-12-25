@@ -1,9 +1,10 @@
-"""Basic libmelee-style bot using ConsoleConfig, MatchConfig, Console.step(), and PortController.
+"""Basic libmelee-style bot using ConsoleConfig, MatchConfig, combat helpers, and macros.
 
-Edit CONSOLE_CONFIG / MATCH_CONFIG below and run directly:
+Configure paths once via `python -m libultimate init --user` (or edit CONSOLE_CONFIG below),
+then run directly:
     python examples/basic_bot.py
 
-Any setting can also be overridden on the command line (or via OPENSMASH_PATH / LIBULTIMATE_MODS_DIR):
+Any setting can also be overridden on the command line:
     python examples/basic_bot.py --p1 ganondorf --p2 lucina --stage fd --headless
 """
 from __future__ import annotations
@@ -13,22 +14,21 @@ import argparse
 import libultimate as ult
 
 # ---------------------------------------------------------------------------
-# Define your configuration directly in code (None falls back to env vars)
+# Define your configuration directly in code (auto-discovers libultimate.toml / env vars)
 # ---------------------------------------------------------------------------
-CONSOLE_CONFIG = ult.ConsoleConfig(
-    opensmash_path=None,   # e.g. r"C:\path\to\OpenSmash-Ultimate"
-    mods_dir=None,         # e.g. r"C:\path\to\mods"
+CONSOLE_CONFIG = ult.ConsoleConfig.discover(
     worker_id=80,
     headless=False,
 )
 
 MATCH_CONFIG = ult.MatchConfig(
-    p1="fox",              # Accepts strings ("fox", "ganondorf") or Fighter enums
-    p2="mario",
-    p1_type="human",       # Use "human" for any port driven by IPC override
+    p1=ult.Fighter.FOX,              # Accepts Fighter enums or strings ("fox", "ganondorf")
+    p2=ult.Fighter.MARIO,
+    p1_type="human",                 # Use "human" for any port driven by IPC override
     p2_type="cpu",
     cpu_level=7,
-    stage="battlefield",   # Accepts strings ("battlefield", "fd", "ps2") or Stage enums
+    stage=ult.Stage.BATTLEFIELD,     # Accepts any of the 116 Stage enums or string aliases
+    form=ult.StageForm.NORMAL,       # NORMAL, BATTLEFIELD ("bf"), or OMEGA
     stocks=3,
     time_minutes=7,
 )
@@ -43,6 +43,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--p1", default=None, help="Override P1 fighter")
     parser.add_argument("--p2", default=None, help="Override P2 fighter")
     parser.add_argument("--stage", default=None, help="Override stage")
+    parser.add_argument("--form", default=None, help="Override stage form (normal/bf/omega)")
     parser.add_argument("--cpu-level", type=int, default=None, help="Override CPU level")
     return parser.parse_args()
 
@@ -59,6 +60,7 @@ def main() -> None:
         p1=args.p1,
         p2=args.p2,
         stage=args.stage,
+        form=args.form,
         cpu_level=args.cpu_level,
     )
 
@@ -72,28 +74,31 @@ def main() -> None:
                 print(f"Match complete! Winner port: {state.winner_port} ({state.frame} frames)")
                 break
             if not state.in_game:
-                p1.passthrough()
+                p1.cancel_macro().passthrough().flush()
+                continue
+
+            # Continue any active multi-frame macro (short hop, up-B recovery, etc.)
+            if p1.step_macro():
                 p1.flush()
                 continue
 
             me = state.p1
-            opp = state.p2
             p1.release_all()
 
             if me.offstage:
-                # Recover back toward stage center
                 dx = -1.0 if me.x > 0 else 1.0
                 if me.jumps_left > 0 and me.vy < 0.0:
-                    p1.tilt_main(dx, 0.5)
-                    p1.press_button(ult.Button.JUMP)
+                    p1.tilt_main(dx, 0.5).press_button(ult.Button.JUMP)
                 else:
-                    p1.tilt_main(dx, 1.0)
-                    p1.press_button(ult.Button.SPECIAL)
+                    p1.queue_macro(ult.up_b_recovery(dx)).step_macro()
+            elif me.is_on_ledge:
+                # Get up onto stage
+                p1.tilt_main(-1.0 if me.x > 0 else 1.0, 0.0)
+            elif state.distance < 18.0 and me.grounded and not state.p2.invincible:
+                toward = 1.0 if state.dx() > 0 else -1.0
+                p1.queue_macro(ult.short_hop_aerial(attack_x=toward, drift_x=toward)).step_macro()
             else:
-                dx = 1.0 if opp.x > me.x else -1.0
-                p1.tilt_main(dx, 0.0)
-                if state.distance < 18.0 and (state.frame % 6 == 0):
-                    p1.press_button(ult.Button.ATTACK)
+                p1.tilt_main(1.0 if state.dx() > 0 else -1.0, 0.0)
 
             p1.flush()
 

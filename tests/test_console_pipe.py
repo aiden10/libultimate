@@ -30,7 +30,7 @@ def _make_state(
     *,
     match_id: int = 1,
     match_state: ult.MatchState = ult.MatchState.IN_GAME,
-    stage_id: int = int(ult.Stage.FINAL_DESTINATION),
+    stage_id: int = ult.Stage.FINAL_DESTINATION.stage_id,
     winner_port: int = -1,
     p1_x: float = -20.0,
     p2_x: float = 20.0,
@@ -192,15 +192,6 @@ def test_serve_and_serve_matches_callbacks():
 
     console = ult.Console(pipe_name=pipe, read_timeout=5.0, connect_timeout=5.0)
     console.create_pipe()
-    console._proc = object()  # prevent launch() in mock pipe test; we test pipe loop directly
-    # Replace _proc with None after creating a tiny dummy with poll() returning 0
-    class _DoneProc:
-        def poll(self):
-            return 0
-        def wait(self, timeout=None):
-            return 0
-
-    console._proc = _DoneProc()  # type: ignore[assignment]
     t = threading.Thread(target=_mock_engine_client, args=(pipe, states, received), daemon=True)
     t.start()
 

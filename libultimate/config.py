@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field, fields, replace as _dc_replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Union
@@ -13,25 +14,34 @@ except ImportError:  # pragma: no cover
     tomllib = None  # type: ignore[assignment]
 
 
+def _toml_value(val: Any) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        return repr(val)
+    if isinstance(val, Path):
+        return json.dumps(str(val))
+    if isinstance(val, str):
+        return json.dumps(val)
+    if isinstance(val, (list, tuple)):
+        return "[" + ", ".join(_toml_value(x) for x in val) + "]"
+    if isinstance(val, dict):
+        items = ", ".join(f"{json.dumps(str(k))} = {_toml_value(v)}" for k, v in val.items())
+        return "{ " + items + " }"
+    return json.dumps(str(val))
+
+
 @dataclass
 class ConsoleConfig:
     """Configuration for :class:`~libultimate.Console` paths, IPC, and launch defaults.
 
-    Define once in code (similar to ``libmelee``), load from a ``.toml``/``.json`` file,
-    or combine with keyword arguments on ``Console(...)``, ``console.run(...)``, or
-    ``console.launch(...)``. Any explicit keyword argument overrides the corresponding
-    field on ``ConsoleConfig``.
-
-    Example::
-
-        config = ConsoleConfig(
-            opensmash_path=r"C:\\path\\to\\OpenSmash-Ultimate",
-            mods_dir=r"C:\\path\\to\\mods",
-            worker_id=0,
-            headless=False,
-        )
-        with Console(config) as console:
-            console.run(match=MatchConfig(p1="fox", p2="mario", stage="battlefield"))
+    Define once in code (similar to ``libmelee``), discover automatically from
+    ``./libultimate.toml`` / user config / environment variables via :meth:`discover`,
+    load from a ``.toml``/``.json`` file via :meth:`from_file`, or combine with keyword
+    arguments on ``Console(...)``, ``console.run(...)``, or ``console.launch(...)``.
+    Explicit keyword arguments always override ``ConsoleConfig`` fields.
     """
 
     # Paths (strings or Path objects; None falls back to environment variables / defaults)
@@ -46,6 +56,7 @@ class ConsoleConfig:
     # Worker / IPC settings
     worker_id: int = 0
     pipe_name: Optional[str] = None
+    endpoint: Optional[str] = None
     copy_shader_cache: bool = True
     read_timeout: float = 30.0
     connect_timeout: float = 300.0
@@ -64,8 +75,6 @@ class ConsoleConfig:
 
     def replace(self, **overrides: Any) -> "ConsoleConfig":
         """Return a copy of this config with selected fields updated."""
-        # Ignore None overrides only if explicitly desired? No — dataclasses.replace
-        # allows setting Optional fields back to None explicitly.
         if "extra_env" in overrides and overrides["extra_env"] is not None:
             overrides["extra_env"] = dict(overrides["extra_env"])
         if "extra_args" in overrides and overrides["extra_args"] is not None:
@@ -78,6 +87,55 @@ class ConsoleConfig:
         if not filtered:
             return self.replace()
         return self.replace(**filtered)
+
+    def to_dict(self, *, omit_none: bool = True) -> Dict[str, Any]:
+        """Serialize config fields to a JSON/TOML-friendly dict."""
+        out: Dict[str, Any] = {}
+        for f in fields(self):
+            val = getattr(self, f.name)
+            if omit_none and val is None:
+                continue
+            if isinstance(val, Path):
+                val = str(val)
+            elif isinstance(val, dict):
+                if omit_none and not val:
+                    continue
+                val = dict(val)
+            elif isinstance(val, list):
+                if omit_none and not val:
+                    continue
+                val = list(val)
+            out[f.name] = val
+        return out
+
+    def save(self, path: Union[str, Path]) -> Path:
+        """Save this config to a ``.toml`` or ``.json`` file."""
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        data = self.to_dict(omit_none=True)
+        suffix = p.suffix.lower()
+        if suffix == ".json":
+            p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        elif suffix == ".toml":
+            lines = ["[console]"]
+            for k, v in data.items():
+                lines.append(f"{k} = {_toml_value(v)}")
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        else:
+            raise ValueError(f"unsupported config file extension: {p.suffix!r} (expected .toml or .json)")
+        return p
+
+    @classmethod
+    def default_user_config_path(cls) -> Path:
+        """Return the machine-wide user config path for the current OS."""
+        if sys.platform == "win32":
+            appdata = os.environ.get("APPDATA")
+            if appdata:
+                return Path(appdata) / "libultimate" / "config.toml"
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if xdg:
+            return Path(xdg) / "libultimate" / "config.toml"
+        return Path.home() / ".config" / "libultimate" / "config.toml"
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ConsoleConfig":
@@ -106,6 +164,8 @@ class ConsoleConfig:
             data["mods_dir"] = os.environ["LIBULTIMATE_MODS_DIR"]
         if os.environ.get("LIBULTIMATE_EXE"):
             data["exe"] = os.environ["LIBULTIMATE_EXE"]
+        if os.environ.get("LIBULTIMATE_IPC_ENDPOINT"):
+            data["endpoint"] = os.environ["LIBULTIMATE_IPC_ENDPOINT"]
         if os.environ.get("LIBULTIMATE_WORKERS_DIR"):
             wid = int(overrides.get("worker_id", 0))
             data["worker_root"] = str(Path(os.environ["LIBULTIMATE_WORKERS_DIR"]) / f"w{wid}")
@@ -141,6 +201,68 @@ class ConsoleConfig:
 
         cfg = cls.from_dict(section)
         return cfg.with_overrides(**overrides) if overrides else cfg
+
+    @classmethod
+    def discover(
+        cls,
+        *,
+        path: Optional[Union[str, Path]] = None,
+        cwd: Optional[Union[str, Path]] = None,
+        include_user_config: bool = True,
+        include_env: bool = True,
+        **overrides: Any,
+    ) -> "ConsoleConfig":
+        """Discover configuration automatically from machine/project files and environment.
+
+        Precedence (lowest to highest):
+          1. User config (``%APPDATA%/libultimate/config.toml`` or ``~/.config/libultimate/config.toml``)
+          2. Project config (``./libultimate.toml`` or ``./libultimate.json``) or explicit ``path``
+          3. Environment variables (``OPENSMASH_PATH``, ``LIBULTIMATE_MODS_DIR``, etc.)
+          4. Explicit ``**overrides`` (non-``None`` values)
+        """
+        merged: Dict[str, Any] = {}
+
+        def _merge_file(candidate: Path) -> None:
+            if candidate.is_file():
+                loaded = cls.from_file(candidate)
+                merged.update(loaded.to_dict(omit_none=True))
+
+        if include_user_config:
+            user_toml = cls.default_user_config_path()
+            if user_toml.is_file():
+                _merge_file(user_toml)
+            elif user_toml.with_suffix(".json").is_file():
+                _merge_file(user_toml.with_suffix(".json"))
+
+        if path is not None:
+            _merge_file(Path(path))
+        else:
+            base = Path(cwd) if cwd is not None else Path.cwd()
+            for name in ("libultimate.toml", "libultimate.json"):
+                cand = base / name
+                if cand.is_file():
+                    _merge_file(cand)
+                    break
+
+        if include_env:
+            env_opensmash = os.environ.get("OPENSMASH_PATH") or os.environ.get("LIBULTIMATE_OPENSMASH_PATH")
+            if env_opensmash:
+                merged["opensmash_path"] = env_opensmash
+            if os.environ.get("LIBULTIMATE_MODS_DIR"):
+                merged["mods_dir"] = os.environ["LIBULTIMATE_MODS_DIR"]
+            if os.environ.get("LIBULTIMATE_EXE"):
+                merged["exe"] = os.environ["LIBULTIMATE_EXE"]
+            if os.environ.get("LIBULTIMATE_IPC_ENDPOINT"):
+                merged["endpoint"] = os.environ["LIBULTIMATE_IPC_ENDPOINT"]
+            if os.environ.get("LIBULTIMATE_WORKERS_DIR"):
+                wid = int(overrides.get("worker_id", merged.get("worker_id", 0)))
+                merged["worker_root"] = str(Path(os.environ["LIBULTIMATE_WORKERS_DIR"]) / f"w{wid}")
+
+        for k, v in overrides.items():
+            if v is not None:
+                merged[k] = v
+
+        return cls.from_dict(merged)
 
 
 __all__ = ["ConsoleConfig"]
