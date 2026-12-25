@@ -163,6 +163,20 @@ with ult.Console(worker_id=10) as console:
 
 ---
 
+## Stages, Stage Forms, Fighters & Match Options
+
+You don't need to memorize internal SSBU codenames like `"end"`, `"koopa"`, or `"jack"` — `MatchConfig` accepts friendly English names, common shortcuts, raw internal names, or typed enums:
+
+- **Legal stages (with verified geometry / `player.offstage`)**:
+  `"battlefield"` (`battle_field`), `"small_battlefield"` (`battle_field_s`), `"final_destination"` / `"fd"` (`end`), `"pokemon_stadium_2"` / `"ps2"` (`poke_stadium2`), `"smashville"` (`animal_village`). Any other SSBU `ui_stage_<name>` (e.g. `"animal_city"`, `"mario_castle64"`) also works verbatim.
+- **Stage forms**: `form="normal"`, `form="battlefield"` (`"bf"`), or `form="omega"` (`StageForm.NORMAL` / `BATTLEFIELD` / `OMEGA`).
+- **Costumes & rules**: `p1_costume=0..7`, `p2_costume=0..7`, `items="off"|"low"|"on"|"high"|0..4`, `hazards=True|False`, `p1_tag`/`p2_tag`.
+- **Music / BGM**: OpenSmash-Ultimate's `SSBU_DEBUG_MATCH` does not currently expose a track/BGM override; matches use the stage's default / My Music selection.
+
+See **[docs/REFERENCE.md](docs/REFERENCE.md)** for the full table of all 96 fighters, aliases, stage bounds, forms, and `MatchConfig` options.
+
+---
+
 ## Examples
 
 See [examples/](file:///C:/Users/aiden/Documents/libultimate/examples/):

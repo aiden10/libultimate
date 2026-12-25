@@ -1,7 +1,7 @@
 """Core enums and fighter/action lookup tables for Super Smash Bros. Ultimate (v13.0.5)."""
 from __future__ import annotations
 
-from enum import IntEnum, IntFlag
+from enum import Enum, IntEnum, IntFlag
 from typing import Dict, Optional, Union
 
 
@@ -83,6 +83,39 @@ class SituationKind(IntEnum):
     CLIFF = 1
     AIR = 2
     NONE = 3
+
+
+class StageForm(str, Enum):
+    """Stage layout form supported by OpenSmash's ``SSBU_DEBUG_MATCH`` (``form=``)."""
+
+    NORMAL = "normal"
+    BATTLEFIELD = "battlefield"
+    OMEGA = "omega"
+
+
+STAGE_FORM_ALIASES: Dict[str, StageForm] = {
+    "normal": StageForm.NORMAL,
+    "default": StageForm.NORMAL,
+    "battlefield": StageForm.BATTLEFIELD,
+    "battle_field": StageForm.BATTLEFIELD,
+    "bf": StageForm.BATTLEFIELD,
+    "omega": StageForm.OMEGA,
+    "fd": StageForm.OMEGA,
+}
+
+
+def resolve_stage_form(form: Union[StageForm, str]) -> str:
+    """Normalize a StageForm or alias (e.g. ``'bf'``, ``'omega'``) to OpenSmash's ``form=`` value."""
+    if isinstance(form, StageForm):
+        return form.value
+    if isinstance(form, str):
+        key = form.strip().lower().replace("-", "_").replace(" ", "_")
+        resolved = STAGE_FORM_ALIASES.get(key)
+        if resolved is not None:
+            return resolved.value
+    raise ValueError(
+        f"unsupported stage form {form!r}; expected 'normal', 'battlefield' ('bf'), or 'omega'"
+    )
 
 
 class Stage(IntEnum):
@@ -494,6 +527,9 @@ __all__ = [
     "ActionFlags",
     "SituationKind",
     "Stage",
+    "StageForm",
+    "STAGE_FORM_ALIASES",
+    "resolve_stage_form",
     "STAGE_ID_MAP",
     "STAGE_NAME_BY_ID",
     "ActionState",

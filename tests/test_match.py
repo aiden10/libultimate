@@ -47,3 +47,39 @@ def test_multi_menu_sequence():
 
     with pytest.raises(ValueError):
         ult.default_multi_menu_sequence(0)
+
+
+def test_stage_forms_costumes_items_and_raw_stage():
+    cfg = ult.MatchConfig(
+        p1="dr. mario",
+        p2="joker",
+        p1_costume=2,
+        p2_costume=7,
+        stage="mario_castle64",
+        form="bf",
+        items="high",
+        hazards=True,
+    )
+    line = cfg.to_debug_match()
+    assert "p1=mariod" in line
+    assert "p2=jack" in line
+    assert "c1=2" in line
+    assert "c2=7" in line
+    assert "stage=mario_castle64" in line
+    assert "form=battlefield" in line
+    assert "items=high" in line
+    assert "hazards=on" in line
+
+    omega = cfg.replace(form=ult.StageForm.OMEGA, items=1)
+    assert "form=omega" in omega.to_debug_match()
+    assert "items=1" in omega.to_debug_match()
+
+    with pytest.raises(ValueError, match="stage form"):
+        ult.MatchConfig(form="invalid_form").to_debug_match()
+
+    with pytest.raises(ValueError, match="p1_costume"):
+        ult.MatchConfig(p1_costume=8).to_debug_match()
+
+    with pytest.raises(ValueError, match="items"):
+        ult.MatchConfig(items="ultra").to_debug_match()
+

@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields, replace as _dc_replace
 from typing import Any, Dict, Mapping, Optional, Union
 
-from .enums import Fighter, Stage, resolve_fighter
+from .enums import Fighter, Stage, StageForm, resolve_fighter, resolve_stage_form
 from .stages import resolve_stage
 
 
@@ -71,6 +71,17 @@ def _on_off(value: Union[bool, str]) -> str:
     raise ValueError(f"expected bool or 'on'/'off', got {value!r}")
 
 
+def _items_setting(value: Union[bool, int, str]) -> str:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, int) and 0 <= value <= 4:
+        return str(value)
+    s = str(value).strip().lower()
+    if s in ("off", "low", "on", "high", "0", "1", "2", "3", "4"):
+        return s
+    raise ValueError(f"expected bool, 'off'/'low'/'on'/'high', or 0..4 for items, got {value!r}")
+
+
 def build_debug_match(
     p1: Union[Fighter, int, str],
     p2: Union[Fighter, int, str],
@@ -80,10 +91,12 @@ def build_debug_match(
     cpu: int = 9,
     cpu1: Optional[int] = None,
     cpu2: Optional[int] = None,
+    p1_costume: Optional[int] = None,
+    p2_costume: Optional[int] = None,
     stage: Union[Stage, int, str] = "battle_field",
-    form: str = "normal",
+    form: Union[StageForm, str] = "normal",
     stock: int = 3,
-    items: Union[bool, str] = "off",
+    items: Union[bool, int, str] = "off",
     hazards: Union[bool, str] = "off",
     time_minutes: int = 7,
     extra: Optional[Dict[str, Any]] = None,
@@ -92,6 +105,7 @@ def build_debug_match(
     p1_name = resolve_fighter(p1)
     p2_name = resolve_fighter(p2)
     stage_name = _resolve_stage_debug_name(stage)
+    form_name = resolve_stage_form(form)
 
     parts = [f"p1={p1_name}", f"p2={p2_name}"]
     if p1_type is not None:
@@ -109,11 +123,21 @@ def build_debug_match(
         parts.append(f"cpu1={int(cpu1)}")
     if cpu2 is not None:
         parts.append(f"cpu2={int(cpu2)}")
+    if p1_costume is not None:
+        c1 = int(p1_costume)
+        if not (0 <= c1 <= 7):
+            raise ValueError(f"p1_costume must be in 0..7, got {p1_costume!r}")
+        parts.append(f"c1={c1}")
+    if p2_costume is not None:
+        c2 = int(p2_costume)
+        if not (0 <= c2 <= 7):
+            raise ValueError(f"p2_costume must be in 0..7, got {p2_costume!r}")
+        parts.append(f"c2={c2}")
     parts.extend([
         f"stage={stage_name}",
-        f"form={form}",
+        f"form={form_name}",
         f"stock={int(stock)}",
-        f"items={_on_off(items)}",
+        f"items={_items_setting(items)}",
         f"hazards={_on_off(hazards)}",
         f"time={int(time_minutes)}",
     ])
@@ -138,11 +162,13 @@ class MatchConfig:
     cpu_level: int = 9
     p1_cpu_level: Optional[int] = None
     p2_cpu_level: Optional[int] = None
+    p1_costume: Optional[int] = None
+    p2_costume: Optional[int] = None
     stage: Union[Stage, int, str] = Stage.BATTLEFIELD
-    form: str = "normal"
+    form: Union[StageForm, str] = StageForm.NORMAL
     stocks: int = 3
     time_minutes: int = 7
-    items: Union[bool, str] = False
+    items: Union[bool, int, str] = False
     hazards: Union[bool, str] = False
     seed: Optional[int] = None
     p1_tag: Optional[int] = None
@@ -166,9 +192,10 @@ class MatchConfig:
     def from_dict(cls, data: Mapping[str, Any]) -> "MatchConfig":
         """Construct a ``MatchConfig`` from a mapping."""
         valid = {f.name for f in fields(cls)}
+        aliases = {"stock": "stocks", "cpu": "cpu_level", "c1": "p1_costume", "c2": "p2_costume"}
         kwargs: Dict[str, Any] = {}
         for k, v in data.items():
-            key = "stocks" if k == "stock" else ("cpu_level" if k == "cpu" else k)
+            key = aliases.get(k, k)
             if key not in valid:
                 raise TypeError(f"unknown MatchConfig field: {k!r}")
             kwargs[key] = v
@@ -193,6 +220,8 @@ class MatchConfig:
             cpu=self.cpu_level,
             cpu1=self.p1_cpu_level,
             cpu2=self.p2_cpu_level,
+            p1_costume=self.p1_costume,
+            p2_costume=self.p2_costume,
             stage=self.stage,
             form=self.form,
             stock=self.stocks,

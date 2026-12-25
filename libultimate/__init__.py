@@ -26,11 +26,13 @@ from .enums import (
     Port,
     SituationKind,
     Stage,
+    StageForm,
     StateFlags,
     Stick,
     action_state_from_id,
     fighter_from_id,
     resolve_fighter,
+    resolve_stage_form,
 )
 from .gamestate import (
     ACTION_PACKET_SIZE,
@@ -118,6 +120,7 @@ __all__ = [
     "Fighter",
     "Character",
     "Stage",
+    "StageForm",
     "StateFlags",
     # Fighter & stage helpers
     "FIGHTER_ID_TO_NAME",
@@ -133,6 +136,7 @@ __all__ = [
     "action_state_from_id",
     "resolve_stage",
     "resolve_stage_enum",
+    "resolve_stage_form",
     "get_stage_info",
     "get_stage_bounds",
     "compute_is_offstage",
