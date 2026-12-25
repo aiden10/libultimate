@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 
+from .config import ConsoleConfig
 from .controller import (
     Controller,
     ControllerAction,
@@ -95,6 +96,7 @@ __all__ = [
     "__version__",
     # Core classes
     "Console",
+    "ConsoleConfig",
     "ConfigurationError",
     "PortController",
     "Controller",

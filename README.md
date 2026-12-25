@@ -30,45 +30,65 @@ pip install -e ".[replay]"
 pip install -e ".[dev]"
 ```
 
-### Configuring Paths
+### Configuration (`ConsoleConfig` + `MatchConfig`)
 
-Pass paths directly to `Console(...)` or set environment variables once:
+Define paths and runtime settings once in code with `ConsoleConfig` (or load them from a `.toml`/`.json` file, env vars, or keyword arguments — explicit keyword arguments always override `ConsoleConfig` fields):
 
-| Setting | `Console(...)` kwarg | Environment Variable |
-|---|---|---|
-| OpenSmash-Ultimate root | `opensmash_path=...` | `OPENSMASH_PATH` (or `LIBULTIMATE_OPENSMASH_PATH`) |
-| Explicit `ssbu.exe` path | `exe=...` | `LIBULTIMATE_EXE` |
-| Native bridge mods folder | `mods_dir=...` | `LIBULTIMATE_MODS_DIR` |
-| Isolated worker data root | `worker_root=...` | `LIBULTIMATE_WORKERS_DIR` |
+```python
+import libultimate as ult
 
-Example in PowerShell:
-```powershell
-$env:OPENSMASH_PATH = "C:\path\to\OpenSmash-Ultimate"
-$env:LIBULTIMATE_MODS_DIR = "C:\path\to\mods"
+config = ult.ConsoleConfig(
+    opensmash_path=r"C:\path\to\OpenSmash-Ultimate",
+    mods_dir=r"C:\path\to\mods",
+    worker_id=0,
+    headless=False,
+)
+
+# Or load from a config file / environment variables:
+# config = ult.ConsoleConfig.from_file("libultimate.toml")
+# config = ult.ConsoleConfig.from_env(worker_id=0)
 ```
+
+Environment variable fallbacks (used whenever a path is `None`):
+
+| Setting | `ConsoleConfig` / `Console(...)` field | Environment Variable |
+|---|---|---|
+| OpenSmash-Ultimate root | `opensmash_path` | `OPENSMASH_PATH` (or `LIBULTIMATE_OPENSMASH_PATH`) |
+| Explicit `ssbu.exe` path | `exe` | `LIBULTIMATE_EXE` |
+| Native bridge mods folder | `mods_dir` | `LIBULTIMATE_MODS_DIR` |
+| Isolated worker data root | `worker_root` | `LIBULTIMATE_WORKERS_DIR` |
 
 ---
 
 ## Quickstart (`libmelee`-Style Imperative Loop)
 
+Both plain strings (`"fox"`, `"battlefield"`, `"fd"`) and typed enums (`Fighter.FOX`, `Stage.BATTLEFIELD`) work in `MatchConfig`:
+
 ```python
 import libultimate as ult
 
+config = ult.ConsoleConfig(
+    opensmash_path=r"C:\path\to\OpenSmash-Ultimate",
+    mods_dir=r"C:\path\to\mods",
+    worker_id=0,
+    headless=False,
+)
+
 match = ult.MatchConfig(
-    p1=ult.Fighter.FOX,
-    p2=ult.Fighter.MARIO,
+    p1="fox",
+    p2="mario",
     p1_type="human",   # Use "human" for any port driven by IPC override
     p2_type="cpu",
     cpu_level=9,
-    stage=ult.Stage.BATTLEFIELD,
+    stage="battlefield",
     stocks=3,
     time_minutes=7,
 )
 
-with ult.Console(worker_id=0) as console:
+with ult.Console(config) as console:
     p1 = console.controller(ult.Port.P1)
 
-    console.run(match=match, headless=False)
+    console.run(match=match)
     console.connect()
 
     while (state := console.step()) is not None:
@@ -95,6 +115,16 @@ with ult.Console(worker_id=0) as console:
                 p1.press_button(ult.Button.ATTACK)
 
         p1.flush()
+```
+
+You can also pass kwargs directly without `ConsoleConfig` (or override individual fields from a shared config):
+
+```python
+# Direct kwargs
+console = ult.Console(worker_id=0, opensmash_path=r"C:\path\to\OpenSmash-Ultimate", mods_dir=r"C:\path\to\mods")
+
+# Shared config with per-worker override
+console = ult.Console(config, worker_id=4)
 ```
 
 ### Stick & Port Conventions (vs. `libmelee`)

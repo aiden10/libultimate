@@ -1,31 +1,53 @@
-"""High-throughput headless multi-match batch run using Console.serve_matches()."""
+"""High-throughput headless multi-match batch run using ConsoleConfig + MatchConfig.
+
+Edit CONSOLE_CONFIG / BASE_MATCH below and run directly:
+    python examples/multi_match_callback.py
+"""
 from __future__ import annotations
 
 import argparse
 
 import libultimate as ult
 
+CONSOLE_CONFIG = ult.ConsoleConfig(
+    opensmash_path=None,   # e.g. r"C:\path\to\OpenSmash-Ultimate"
+    mods_dir=None,         # e.g. r"C:\path\to\mods"
+    worker_id=82,
+    headless=True,
+    fast_forward=True,
+    mute=True,
+)
 
-def main() -> None:
+BASE_MATCH = ult.MatchConfig(
+    p1="ganondorf",
+    p2="lucina",
+    p1_type="human",
+    p2_type="cpu",
+    cpu_level=5,
+    stage="final_destination",
+)
+
+NUM_MATCHES = 3
+
+
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--opensmash", default=None)
     parser.add_argument("--mods", default=None)
-    parser.add_argument("--worker-id", type=int, default=82)
-    parser.add_argument("--matches", type=int, default=3)
-    args = parser.parse_args()
+    parser.add_argument("--worker-id", type=int, default=None)
+    parser.add_argument("--matches", type=int, default=None)
+    return parser.parse_args()
 
-    match_configs = [
-        ult.MatchConfig(
-            p1=ult.Fighter.GANONDORF,
-            p2=ult.Fighter.LUCINA,
-            p1_type="human",
-            p2_type="cpu",
-            cpu_level=5,
-            stage=ult.Stage.FINAL_DESTINATION,
-            seed=1001 + i,
-        )
-        for i in range(args.matches)
-    ]
+
+def main() -> None:
+    args = parse_args()
+    config = CONSOLE_CONFIG.with_overrides(
+        opensmash_path=args.opensmash,
+        mods_dir=args.mods,
+        worker_id=args.worker_id,
+    )
+    n_matches = NUM_MATCHES if args.matches is None else args.matches
+    match_configs = [BASE_MATCH.replace(seed=1001 + i) for i in range(n_matches)]
 
     def simple_policy(state: ult.GameState):
         if not state.in_game:
@@ -36,16 +58,8 @@ def main() -> None:
         ctrl.override(ult.Port.P1, stick_x=dx, buttons=buttons)
         return ctrl
 
-    with ult.Console(
-        worker_id=args.worker_id,
-        opensmash_path=args.opensmash,
-        mods_dir=args.mods,
-    ) as console:
-        records = console.serve_matches(
-            simple_policy,
-            matches=match_configs,
-            launch_kwargs={"headless": True},
-        )
+    with ult.Console(config) as console:
+        records = console.serve_matches(simple_policy, matches=match_configs)
         for rec in records:
             print(
                 f"match_id={rec.match_id} packets={rec.packet_count} "

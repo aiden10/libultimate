@@ -1,8 +1,8 @@
 """Match configuration, debug-match serialization, and OpenSmash menu macro sequences."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Union
+from dataclasses import dataclass, field, fields, replace as _dc_replace
+from typing import Any, Dict, Mapping, Optional, Union
 
 from .enums import Fighter, Stage, resolve_fighter
 from .stages import resolve_stage
@@ -142,12 +142,39 @@ class MatchConfig:
     form: str = "normal"
     stocks: int = 3
     time_minutes: int = 7
-    items: bool = False
-    hazards: bool = False
+    items: Union[bool, str] = False
+    hazards: Union[bool, str] = False
     seed: Optional[int] = None
     p1_tag: Optional[int] = None
     p2_tag: Optional[int] = None
     extra: Dict[str, Any] = field(default_factory=dict)
+
+    def replace(self, **overrides: Any) -> "MatchConfig":
+        """Return a copy of this match config with selected fields updated."""
+        if "extra" in overrides and overrides["extra"] is not None:
+            overrides["extra"] = dict(overrides["extra"])
+        return _dc_replace(self, **overrides)
+
+    def with_overrides(self, **overrides: Any) -> "MatchConfig":
+        """Return a copy applying only non-``None`` overrides (handy for CLI flag overlays)."""
+        filtered = {k: v for k, v in overrides.items() if v is not None}
+        if not filtered:
+            return self.replace()
+        return self.replace(**filtered)
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "MatchConfig":
+        """Construct a ``MatchConfig`` from a mapping."""
+        valid = {f.name for f in fields(cls)}
+        kwargs: Dict[str, Any] = {}
+        for k, v in data.items():
+            key = "stocks" if k == "stock" else ("cpu_level" if k == "cpu" else k)
+            if key not in valid:
+                raise TypeError(f"unknown MatchConfig field: {k!r}")
+            kwargs[key] = v
+        if "extra" in kwargs and kwargs["extra"] is not None:
+            kwargs["extra"] = dict(kwargs["extra"])
+        return cls(**kwargs)
 
     def to_debug_match(self) -> str:
         """Serialize to OpenSmash's comma-separated debug-match format."""

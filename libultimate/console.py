@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Set, Union
 
+from .config import ConsoleConfig
 from .controller import Controller, ControllerAction, PortController, make_action_packet
 from .enums import ActionFlags, MatchState, Port
 from .gamestate import (
@@ -168,8 +169,9 @@ class Console:
 
     def __init__(
         self,
-        worker_id: int = 0,
+        worker_id: Optional[Union[int, ConsoleConfig]] = None,
         *,
+        config: Optional[ConsoleConfig] = None,
         opensmash_path: Optional[Union[str, Path]] = None,
         ssbu_root: Optional[Union[str, Path]] = None,
         ssbu_ai_root: Optional[Union[str, Path]] = None,
@@ -178,28 +180,49 @@ class Console:
         worker_root: Optional[Union[str, Path]] = None,
         save_template: Optional[Union[str, Path]] = None,
         shader_cache_template: Optional[Union[str, Path]] = None,
-        copy_shader_cache: bool = True,
-        read_timeout: float = 30.0,
-        connect_timeout: float = 300.0,
+        copy_shader_cache: Optional[bool] = None,
+        read_timeout: Optional[float] = None,
+        connect_timeout: Optional[float] = None,
         pipe_name: Optional[str] = None,
     ):
-        self.worker_id = int(worker_id)
+        if isinstance(worker_id, ConsoleConfig):
+            if config is not None:
+                raise TypeError("cannot pass ConsoleConfig both positionally and as config=")
+            config = worker_id
+            worker_id = None
+
+        cfg = config.replace() if config is not None else ConsoleConfig()
+        self.config: ConsoleConfig = cfg
+
+        self.worker_id = int(cfg.worker_id if worker_id is None else worker_id)
 
         # Resolve OpenSmash-Ultimate root and ssbu.exe
-        explicit_ai_root = Path(ssbu_ai_root) if ssbu_ai_root is not None else None
+        ai_root_arg = ssbu_ai_root if ssbu_ai_root is not None else cfg.ssbu_ai_root
+        explicit_ai_root = Path(ai_root_arg) if ai_root_arg is not None else None
         self.ssbu_ai_root = explicit_ai_root or Path(__file__).resolve().parent.parent
 
         env_opensmash = os.environ.get("OPENSMASH_PATH") or os.environ.get("LIBULTIMATE_OPENSMASH_PATH")
         env_exe = os.environ.get("LIBULTIMATE_EXE")
-        raw_root = opensmash_path if opensmash_path is not None else ssbu_root
+        raw_root = (
+            opensmash_path
+            if opensmash_path is not None
+            else (ssbu_root if ssbu_root is not None else cfg.opensmash_path)
+        )
+        exe_arg = exe if exe is not None else cfg.exe
 
-        resolved_exe: Optional[Path] = Path(exe) if exe is not None else (Path(env_exe) if env_exe else None)
+        resolved_exe: Optional[Path] = (
+            Path(exe_arg) if exe_arg is not None else (Path(env_exe) if env_exe else None)
+        )
         if raw_root is not None:
             resolved_root = Path(raw_root)
         elif env_opensmash:
             resolved_root = Path(env_opensmash)
         elif resolved_exe is not None:
-            resolved_root = resolved_exe.parent.parent if resolved_exe.parent.name.lower() == "build" else resolved_exe.parent
+            resolved_root = (
+                resolved_exe.parent.parent
+                if resolved_exe.parent.name.lower() == "build"
+                else resolved_exe.parent
+            )
         else:
             resolved_root = self.ssbu_ai_root.parent / "OpenSmash-Ultimate"
 
@@ -213,10 +236,11 @@ class Console:
             build_exe = self.ssbu_root / "build" / "ssbu.exe"
             self.exe = direct_exe if direct_exe.is_file() and not build_exe.is_file() else build_exe
 
-        # Resolve mods directory (explicit -> env -> bundled -> legacy ssbu_ai_root -> opensmash/mods)
+        # Resolve mods directory (explicit -> config -> env -> bundled -> legacy ssbu_ai_root -> opensmash/mods)
         env_mods = os.environ.get("LIBULTIMATE_MODS_DIR")
-        if mods_dir is not None:
-            self.mods_dir = Path(mods_dir)
+        mods_arg = mods_dir if mods_dir is not None else cfg.mods_dir
+        if mods_arg is not None:
+            self.mods_dir = Path(mods_arg)
         elif env_mods:
             self.mods_dir = Path(env_mods)
         else:
@@ -231,20 +255,30 @@ class Console:
                 self.mods_dir = self.ssbu_root / "mods"
 
         # Resolve per-worker isolation directory
-        if worker_root is not None:
-            self.worker_root = Path(worker_root)
+        worker_root_arg = worker_root if worker_root is not None else cfg.worker_root
+        if worker_root_arg is not None:
+            self.worker_root = Path(worker_root_arg)
         elif explicit_ai_root is not None:
             self.worker_root = explicit_ai_root / "data" / "workers" / f"w{self.worker_id}"
         else:
             self.worker_root = _default_workers_base() / f"w{self.worker_id}"
 
-        self.save_template = Path(save_template or self.ssbu_root / "save")
-        self.shader_cache_template = Path(shader_cache_template or self.ssbu_root / "dump" / "shadercache")
-        self.copy_shader_cache = bool(copy_shader_cache)
-        self.read_timeout = float(read_timeout)
-        self.connect_timeout = float(connect_timeout)
+        save_tpl_arg = save_template if save_template is not None else cfg.save_template
+        shader_tpl_arg = (
+            shader_cache_template if shader_cache_template is not None else cfg.shader_cache_template
+        )
+        self.save_template = Path(save_tpl_arg or self.ssbu_root / "save")
+        self.shader_cache_template = Path(shader_tpl_arg or self.ssbu_root / "dump" / "shadercache")
+        self.copy_shader_cache = bool(
+            cfg.copy_shader_cache if copy_shader_cache is None else copy_shader_cache
+        )
+        self.read_timeout = float(cfg.read_timeout if read_timeout is None else read_timeout)
+        self.connect_timeout = float(
+            cfg.connect_timeout if connect_timeout is None else connect_timeout
+        )
 
-        self.pipe_name = pipe_name if pipe_name is not None else rf"\\.\pipe\ssbu_ipc_{self.worker_id}"
+        pipe_arg = pipe_name if pipe_name is not None else cfg.pipe_name
+        self.pipe_name = pipe_arg if pipe_arg is not None else rf"\\.\pipe\ssbu_ipc_{self.worker_id}"
         self._pipe = INVALID_HANDLE_VALUE
         self._event = None
         self._proc: Optional[subprocess.Popen] = None
@@ -520,13 +554,13 @@ class Console:
         seq: Optional[str] = None,
         seq2: Optional[str] = None,
         debug_end: Optional[Union[int, str]] = None,
-        deterministic: bool = False,
+        deterministic: Optional[bool] = None,
         fixed_seed: Optional[int] = None,
-        normalize_amiibo: bool = False,
-        skip_movies: Union[int, str] = 120,
-        headless: bool = True,
-        fast_forward: bool = True,
-        mute: bool = True,
+        normalize_amiibo: Optional[bool] = None,
+        skip_movies: Optional[Union[int, str]] = None,
+        headless: Optional[bool] = None,
+        fast_forward: Optional[bool] = None,
+        mute: Optional[bool] = None,
         renderer: Optional[str] = None,
         extra_env: Optional[dict] = None,
         extra_args: Optional[Iterable[str]] = None,
@@ -535,14 +569,36 @@ class Console:
             raise RuntimeError("Console already launched")
         self._validate_launch_paths()
 
+        cfg = self.config
+        eff_headless = True if (headless is None and cfg.headless is None) else bool(
+            cfg.headless if headless is None else headless
+        )
+        eff_fast_forward = True if (fast_forward is None and cfg.fast_forward is None) else bool(
+            cfg.fast_forward if fast_forward is None else fast_forward
+        )
+        eff_mute = True if (mute is None and cfg.mute is None) else bool(
+            cfg.mute if mute is None else mute
+        )
+        eff_renderer = renderer if renderer is not None else cfg.renderer
+        eff_deterministic = cfg.deterministic if deterministic is None else bool(deterministic)
+        eff_fixed_seed = cfg.fixed_seed if fixed_seed is None else fixed_seed
+        eff_normalize_amiibo = cfg.normalize_amiibo if normalize_amiibo is None else bool(normalize_amiibo)
+        eff_skip_movies = cfg.skip_movies if skip_movies is None else skip_movies
+        merged_env = dict(cfg.extra_env)
+        if extra_env:
+            merged_env.update(extra_env)
+        merged_args = list(cfg.extra_args)
+        if extra_args:
+            merged_args.extend(extra_args)
+
         if match is not None and debug_match is None:
             debug_match = format_match_entry(match)
         if matches is not None and debug_match_list is None:
             debug_match_list = list(matches)
 
-        if renderer is None and headless:
-            renderer = "null"
-        self.prepare_worker_dirs(skip_shader_cache=(renderer == "null"))
+        if eff_renderer is None and eff_headless:
+            eff_renderer = "null"
+        self.prepare_worker_dirs(skip_shader_cache=(eff_renderer == "null"))
 
         list_path: Optional[Path] = None
         if debug_match_list is not None:
@@ -563,24 +619,24 @@ class Console:
 
         self.create_pipe()
         env = self.build_env(
-            extra_env,
-            headless=headless,
-            fast_forward=fast_forward,
-            mute=mute,
+            merged_env or None,
+            headless=eff_headless,
+            fast_forward=eff_fast_forward,
+            mute=eff_mute,
             debug_match=debug_match,
             debug_match_list=list_path,
             seq=seq,
             seq2=seq2,
             debug_end=debug_end,
-            deterministic=deterministic,
-            fixed_seed=fixed_seed,
-            normalize_amiibo=normalize_amiibo,
-            skip_movies=skip_movies,
-            renderer=renderer,
+            deterministic=eff_deterministic,
+            fixed_seed=eff_fixed_seed,
+            normalize_amiibo=eff_normalize_amiibo,
+            skip_movies=eff_skip_movies,
+            renderer=eff_renderer,
         )
         self.log_path = self.worker_root / "worker.log"
         self._log_file = open(self.log_path, "wb")
-        args = [str(self.exe), "dump\\modules", *(extra_args or [])]
+        args = [str(self.exe), "dump\\modules", *merged_args]
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
             args,
@@ -597,7 +653,7 @@ class Console:
         *,
         match: Optional[Union[MatchConfig, str]] = None,
         matches: Optional[Iterable[Union[MatchConfig, str, dict]]] = None,
-        headless: bool = False,
+        headless: Optional[bool] = None,
         fast_forward: Optional[bool] = None,
         mute: Optional[bool] = None,
         renderer: Optional[str] = None,
@@ -605,21 +661,38 @@ class Console:
     ) -> "Console":
         """libmelee-friendly launcher with sensible defaults for windowed or headless play.
 
-        Unlike :meth:`launch` (which defaults to ``headless=True, fast_forward=True, mute=True``
-        for RL workers), ``run()`` defaults to ``headless=False`` (windowed real-time with audio)
-        unless ``headless=True`` is specified.
+        Inherits launch defaults from :attr:`config` (:class:`ConsoleConfig`) when set;
+        otherwise defaults to ``headless=False`` (windowed real-time with audio). Any
+        explicit keyword argument overrides ``ConsoleConfig``.
         """
-        ffw = headless if fast_forward is None else bool(fast_forward)
-        muted = headless if mute is None else bool(mute)
-        if renderer is None:
-            renderer = "null" if headless else "auto"
+        cfg = self.config
+        eff_headless = (
+            bool(headless)
+            if headless is not None
+            else (bool(cfg.headless) if cfg.headless is not None else False)
+        )
+        eff_ffw = (
+            bool(fast_forward)
+            if fast_forward is not None
+            else (bool(cfg.fast_forward) if cfg.fast_forward is not None else eff_headless)
+        )
+        eff_mute = (
+            bool(mute)
+            if mute is not None
+            else (bool(cfg.mute) if cfg.mute is not None else eff_headless)
+        )
+        eff_renderer = (
+            renderer
+            if renderer is not None
+            else (cfg.renderer if cfg.renderer is not None else ("null" if eff_headless else "auto"))
+        )
         return self.launch(
             match=match,
             matches=matches,
-            headless=headless,
-            fast_forward=ffw,
-            mute=muted,
-            renderer=renderer,
+            headless=eff_headless,
+            fast_forward=eff_ffw,
+            mute=eff_mute,
+            renderer=eff_renderer,
             **launch_kwargs,
         )
 
@@ -1007,9 +1080,10 @@ class Console:
 
 
 def run_match(
-    worker_id: int = 0,
+    worker_id: Optional[Union[int, ConsoleConfig]] = None,
     policy: Optional[Callable] = None,
     *,
+    config: Optional[ConsoleConfig] = None,
     match: Optional[MatchConfig] = None,
     p1: str = "fox",
     p2: str = "mario",
@@ -1024,11 +1098,11 @@ def run_match(
     debug_end: Optional[Union[int, str]] = None,
     max_frames: Optional[int] = None,
     record_states: bool = False,
-    deterministic: bool = False,
+    deterministic: Optional[bool] = None,
     fixed_seed: Optional[int] = None,
     **console_kwargs,
 ) -> Console:
-    console = Console(worker_id=worker_id, **console_kwargs)
+    console = Console(worker_id, config=config, **console_kwargs)
     if match is not None:
         debug_match = match.to_debug_match()
     elif debug_match is None:
@@ -1037,14 +1111,16 @@ def run_match(
         )
     if seq is None:
         seq = default_menu_sequence()
-    if deterministic and fixed_seed is None:
-        fixed_seed = random.SystemRandom().randrange(1, 1 << 63)
+    eff_det = console.config.deterministic if deterministic is None else deterministic
+    eff_seed = console.config.fixed_seed if fixed_seed is None else fixed_seed
+    if eff_det and eff_seed is None:
+        eff_seed = random.SystemRandom().randrange(1, 1 << 63)
     console.launch(
         debug_match=debug_match,
         seq=seq,
         debug_end=debug_end,
-        deterministic=deterministic,
-        fixed_seed=fixed_seed,
+        deterministic=eff_det,
+        fixed_seed=eff_seed,
     )
     console.serve(policy, max_frames=max_frames, record_states=record_states)
     console.wait(timeout=15)
