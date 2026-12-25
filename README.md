@@ -181,6 +181,7 @@ See **[docs/REFERENCE.md](docs/REFERENCE.md)** for the full table of all 96 figh
 
 See [examples/](file:///C:/Users/aiden/Documents/libultimate/examples/):
 - [basic_bot.py](file:///C:/Users/aiden/Documents/libultimate/examples/basic_bot.py) — imperative `step()` + `PortController` bot
+- [items_match.py](file:///C:/Users/aiden/Documents/libultimate/examples/items_match.py) — casual match with `items="high"`, stage hazards, and costumes
 - [human_vs_bot.py](file:///C:/Users/aiden/Documents/libultimate/examples/human_vs_bot.py) — windowed human (P1) vs. scripted bot (P2)
 - [multi_match_callback.py](file:///C:/Users/aiden/Documents/libultimate/examples/multi_match_callback.py) — headless batch run with `serve_matches`
 - [record_and_replay.py](file:///C:/Users/aiden/Documents/libultimate/examples/record_and_replay.py) — recording, validating, and replaying `.npz` episodes
