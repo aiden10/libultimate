@@ -17,7 +17,7 @@ def _build_synthetic_match(n_frames: int = 320):
         ult.GameState(
             frame=99,
             match_state=ult.MatchState.COUNTDOWN,
-            stage_id=int(ult.Stage.FINAL_DESTINATION),
+            stage_id=ult.Stage.FINAL_DESTINATION.stage_id,
             match_id=1,
             num_ports=2,
             players=[
@@ -36,7 +36,7 @@ def _build_synthetic_match(n_frames: int = 320):
             ult.GameState(
                 frame=f,
                 match_state=ult.MatchState.IN_GAME,
-                stage_id=int(ult.Stage.FINAL_DESTINATION),
+                stage_id=ult.Stage.FINAL_DESTINATION.stage_id,
                 match_id=1,
                 num_ports=2,
                 players=[
@@ -71,7 +71,7 @@ def _build_synthetic_match(n_frames: int = 320):
         ult.GameState(
             frame=100 + n_frames,
             match_state=ult.MatchState.RESULTS,
-            stage_id=int(ult.Stage.FINAL_DESTINATION),
+            stage_id=ult.Stage.FINAL_DESTINATION.stage_id,
             match_id=1,
             num_ports=2,
             winner_port=0,

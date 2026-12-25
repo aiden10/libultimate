@@ -1,8 +1,8 @@
-"""Core enums and fighter/action lookup tables for Super Smash Bros. Ultimate (v13.0.5)."""
+"""Core enums and fighter/stage/action lookup tables for Super Smash Bros. Ultimate (v13.0.5)."""
 from __future__ import annotations
 
 from enum import Enum, IntEnum, IntFlag
-from typing import Dict, Optional, Union
+from typing import Dict, FrozenSet, Optional, Union
 
 
 class Port(IntEnum):
@@ -104,12 +104,26 @@ STAGE_FORM_ALIASES: Dict[str, StageForm] = {
 }
 
 
+def _normalize_token(name: str) -> str:
+    return (
+        name.strip()
+        .lower()
+        .replace("'", "")
+        .replace("’", "")
+        .replace("-", "_")
+        .replace(" ", "_")
+        .replace(".", "")
+        .replace("&", "and")
+        .replace("é", "e")
+    )
+
+
 def resolve_stage_form(form: Union[StageForm, str]) -> str:
     """Normalize a StageForm or alias (e.g. ``'bf'``, ``'omega'``) to OpenSmash's ``form=`` value."""
     if isinstance(form, StageForm):
         return form.value
     if isinstance(form, str):
-        key = form.strip().lower().replace("-", "_").replace(" ", "_")
+        key = _normalize_token(form)
         resolved = STAGE_FORM_ALIASES.get(key)
         if resolved is not None:
             return resolved.value
@@ -118,43 +132,258 @@ def resolve_stage_form(form: Union[StageForm, str]) -> str:
     )
 
 
-class Stage(IntEnum):
-    """Raw engine stage IDs verified from MATCH_BLOCK+0x420 on SSBU v13.0.5."""
+# Raw engine stage IDs verified from MATCH_BLOCK+0x420 on SSBU v13.0.5
+VERIFIED_STAGE_IDS: Dict[str, int] = {
+    "battle_field": 0x000,
+    "end": 0x003,
+    "animal_village": 0x05F,
+    "poke_stadium2": 0x06B,
+    "battle_field_s": 0x15B,
+}
 
-    BATTLEFIELD = 0x000
-    FINAL_DESTINATION = 0x003
-    SMASHVILLE = 0x05F
-    POKEMON_STADIUM_2 = 0x06B
-    SMALL_BATTLEFIELD = 0x15B
+
+class Stage(str, Enum):
+    """All 116 SSBU v13.0.5 versus stages keyed by their verified ``ui_stage_*`` codename.
+
+    Every member is a ``str`` holding the exact codename accepted by OpenSmash-Ultimate's
+    ``SSBU_DEBUG_MATCH`` (``stage=<value>``). Stages whose raw numeric engine ``stage_id``
+    has been verified from v13.0.5 runtime memory expose it via :attr:`stage_id` and can
+    also be constructed from that integer via ``Stage(stage_id)`` or :meth:`from_id`.
+    """
+
+    # Smash Bros. Original
+    BATTLEFIELD = "battle_field"
+    BIG_BATTLEFIELD = "battle_field_l"
+    SMALL_BATTLEFIELD = "battle_field_s"
+    FINAL_DESTINATION = "end"
+
+    # Super Smash Bros. (64)
+    PEACHS_CASTLE = "mario_castle64"
+    KONGO_JUNGLE = "dk_jungle"
+    HYRULE_CASTLE = "zelda_hyrule"
+    SUPER_HAPPY_TREE = "yoshi_story"
+    DREAM_LAND = "kirby_pupupu64"
+    SAFFRON_CITY = "poke_yamabuki"
+    MUSHROOM_KINGDOM = "mario_past64"
+
+    # Super Smash Bros. Melee
+    PRINCESS_PEACHS_CASTLE = "mario_castledx"
+    RAINBOW_CRUISE = "mario_rainbow"
+    KONGO_FALLS = "dk_waterfall"
+    JUNGLE_JAPES = "dk_lodge"
+    GREAT_BAY = "zelda_greatbay"
+    TEMPLE = "zelda_temple"
+    BRINSTAR = "metroid_zebesdx"
+    YOSHIS_ISLAND_MELEE = "yoshi_yoster"
+    YOSHIS_STORY = "yoshi_cartboard"
+    FOUNTAIN_OF_DREAMS = "kirby_fountain"
+    GREEN_GREENS = "kirby_greens"
+    CORNERIA = "fox_corneria"
+    VENOM = "fox_venom"
+    POKEMON_STADIUM = "poke_stadium"
+    ONETT = "mother_onett"
+    MUSHROOM_KINGDOM_II = "mario_pastusa"
+    BRINSTAR_DEPTHS = "metroid_kraid"
+    BIG_BLUE = "fzero_bigblue"
+    FOURSIDE = "mother_fourside"
+
+    # Super Smash Bros. Brawl
+    DELFINO_PLAZA = "mario_dolpic"
+    MUSHROOMY_KINGDOM = "mario_pastx"
+    FIGURE_8_CIRCUIT = "kart_circuitx"
+    WARIOWARE_INC = "wario_madein"
+    BRIDGE_OF_ELDIN = "zelda_oldin"
+    NORFAIR = "metroid_norfair"
+    FRIGATE_ORPHEON = "metroid_orpheon"
+    YOSHIS_ISLAND = "yoshi_island"
+    HALBERD = "kirby_halberd"
+    LYLAT_CRUISE = "fox_lylatcruise"
+    POKEMON_STADIUM_2 = "poke_stadium2"
+    PORT_TOWN_AERO_DIVE = "fzero_porttown"
+    CASTLE_SIEGE = "fe_siege"
+    DISTANT_PLANET = "pikmin_planet"
+    SMASHVILLE = "animal_village"
+    NEW_PORK_CITY = "mother_newpork"
+    SUMMIT = "ice_top"
+    SKYWORLD = "icarus_skyworld"
+    SHADOW_MOSES_ISLAND = "mg_shadowmoses"
+    LUIGIS_MANSION = "luigimansion"
+    PIRATE_SHIP = "zelda_pirates"
+    SPEAR_PILLAR = "poke_tengam"
+    SEVENTY_FIVE_M = "75m"
+    MARIO_BROS = "mariobros"
+    HANENBOW = "plankton"
+    GREEN_HILL_ZONE = "sonic_greenhill"
+
+    # Super Smash Bros. for Nintendo 3DS / Wii U
+    THREE_D_LAND = "mario_3dland"
+    GOLDEN_PLAINS = "mario_newbros2"
+    PAPER_MARIO = "mario_paper"
+    GERUDO_VALLEY = "zelda_gerudo"
+    SPIRIT_TRAIN = "zelda_train"
+    DREAM_LAND_GB = "kirby_gameboy"
+    UNOVA_POKEMON_LEAGUE = "poke_unova"
+    PRISM_TOWER = "poke_tower"
+    MUTE_CITY_SNES = "fzero_mutecity3ds"
+    MAGICANT = "mother_magicant"
+    ARENA_FEROX = "fe_arena"
+    RESET_BOMB_FOREST = "icarus_uprising"
+    TORTIMER_ISLAND = "animal_island"
+    BALLOON_FIGHT = "balloonfight"
+    LIVING_ROOM = "nintendogs"
+    FIND_MII = "streetpass"
+    TOMODACHI_LIFE = "tomodachi"
+    PICTOCHAT_2 = "pictochat2"
+    MUSHROOM_KINGDOM_U = "mario_uworld"
+    MARIO_GALAXY = "mario_galaxy"
+    MARIO_CIRCUIT = "kart_circuitfor"
+    SKYLOFT = "zelda_skyward"
+    THE_GREAT_CAVE_OFFENSIVE = "kirby_cave"
+    KALOS_POKEMON_LEAGUE = "poke_kalos"
+    COLISEUM = "fe_colloseum"
+    FLAT_ZONE_X = "flatzonex"
+    PALUTENAS_TEMPLE = "icarus_angeland"
+    GAMER = "wario_gamer"
+    GARDEN_OF_HOPE = "pikmin_garden"
+    TOWN_AND_CITY = "animal_city"
+    WII_FIT_STUDIO = "wiifit"
+    BOXING_RING = "punchoutw"
+    BOXING_RING_SMASH = "punchoutsb"
+    GAUR_PLAIN = "xeno_gaur"
+    DUCK_HUNT = "duckhunt"
+    WRECKING_CREW = "wreckingcrew"
+    PILOTWINGS = "pilotwings"
+    WUHU_ISLAND = "wufuisland"
+    WINDY_HILL_ZONE = "sonic_windyhill"
+    WILY_CASTLE = "rock_wily"
+    PAC_LAND = "pac_land"
+    SUPER_MARIO_MAKER = "mario_maker"
+    SUZAKU_CASTLE = "sf_suzaku"
+    MIDGAR = "ff_midgar"
+    UMBRA_CLOCK_TOWER = "bayo_clock"
+
+    # Super Smash Bros. Ultimate (Base + DLC)
+    NEW_DONK_CITY_HALL = "mario_odyssey"
+    GREAT_PLATEAU_TOWER = "zelda_tower"
+    MORAY_TOWERS = "spla_parking"
+    DRACULAS_CASTLE = "dracula_castle"
+    MEMENTOS = "jack_mementoes"
+    YGGDRASILS_ALTAR = "brave_altar"
+    SPIRAL_MOUNTAIN = "buddy_spiral"
+    KING_OF_FIGHTERS_STADIUM = "dolly_stadium"
+    GARREG_MACH_MONASTERY = "fe_shrine"
+    SPRING_STADIUM = "tantan_spring"
+    MINECRAFT_WORLD = "pickel_world"
+    NORTHERN_CAVE = "ff_cave"
+    CLOUD_SEA_OF_ALREST = "xeno_alst"
+    MISHIMA_DOJO = "demon_dojo"
+    HOLLOW_BASTION = "trail_castle"
 
     @property
     def debug_name(self) -> str:
-        return STAGE_NAME_BY_ID[int(self)]
+        """Internal ``ui_stage_*`` codename expected by OpenSmash-Ultimate."""
+        return self.value
+
+    @property
+    def stage_id(self) -> Optional[int]:
+        """Verified raw engine stage ID from ``StatePacket.stage_id``, or ``None`` if unprobed."""
+        return VERIFIED_STAGE_IDS.get(self.value)
+
+    @classmethod
+    def from_id(cls, stage_id: int) -> Optional["Stage"]:
+        """Resolve a verified raw engine ``stage_id`` to a :class:`Stage` member, or ``None``."""
+        return STAGE_ENUM_BY_ID.get(int(stage_id))
+
+    @classmethod
+    def from_name(cls, name: str) -> "Stage":
+        """Resolve any Stage codename, English name, or shortcut alias."""
+        key = _normalize_token(name)
+        st = _STAGE_ALIASES.get(key)
+        if st is None:
+            raise ValueError(f"unknown stage name: {name!r}")
+        return st
+
+    @classmethod
+    def _missing_(cls, value: object) -> Optional["Stage"]:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return STAGE_ENUM_BY_ID.get(value)
+        if isinstance(value, str):
+            return _STAGE_ALIASES.get(_normalize_token(value))
+        return None
 
 
-STAGE_ID_MAP: Dict[str, Stage] = {
-    "battle_field": Stage.BATTLEFIELD,
-    "battlefield": Stage.BATTLEFIELD,
-    "end": Stage.FINAL_DESTINATION,
-    "final_destination": Stage.FINAL_DESTINATION,
-    "fd": Stage.FINAL_DESTINATION,
-    "animal_village": Stage.SMASHVILLE,
-    "smashville": Stage.SMASHVILLE,
-    "poke_stadium2": Stage.POKEMON_STADIUM_2,
-    "pokemon_stadium_2": Stage.POKEMON_STADIUM_2,
-    "ps2": Stage.POKEMON_STADIUM_2,
-    "battle_field_s": Stage.SMALL_BATTLEFIELD,
-    "small_battlefield": Stage.SMALL_BATTLEFIELD,
-    "battle_field_small": Stage.SMALL_BATTLEFIELD,
+STAGE_ENUM_BY_ID: Dict[int, Stage] = {
+    sid: Stage(code) for code, sid in VERIFIED_STAGE_IDS.items()
 }
 
 STAGE_NAME_BY_ID: Dict[int, str] = {
-    int(Stage.BATTLEFIELD): "battle_field",
-    int(Stage.FINAL_DESTINATION): "end",
-    int(Stage.SMASHVILLE): "animal_village",
-    int(Stage.POKEMON_STADIUM_2): "poke_stadium2",
-    int(Stage.SMALL_BATTLEFIELD): "battle_field_s",
+    sid: code for code, sid in VERIFIED_STAGE_IDS.items()
 }
+
+STAGE_ID_MAP: Dict[str, int] = {
+    "battle_field": VERIFIED_STAGE_IDS["battle_field"],
+    "battlefield": VERIFIED_STAGE_IDS["battle_field"],
+    "end": VERIFIED_STAGE_IDS["end"],
+    "final_destination": VERIFIED_STAGE_IDS["end"],
+    "fd": VERIFIED_STAGE_IDS["end"],
+    "animal_village": VERIFIED_STAGE_IDS["animal_village"],
+    "smashville": VERIFIED_STAGE_IDS["animal_village"],
+    "poke_stadium2": VERIFIED_STAGE_IDS["poke_stadium2"],
+    "pokemon_stadium_2": VERIFIED_STAGE_IDS["poke_stadium2"],
+    "ps2": VERIFIED_STAGE_IDS["poke_stadium2"],
+    "battle_field_s": VERIFIED_STAGE_IDS["battle_field_s"],
+    "small_battlefield": VERIFIED_STAGE_IDS["battle_field_s"],
+    "battle_field_small": VERIFIED_STAGE_IDS["battle_field_s"],
+}
+
+
+def _build_stage_aliases() -> Dict[str, Stage]:
+    aliases: Dict[str, Stage] = {}
+    for member in Stage:
+        aliases[_normalize_token(member.value)] = member
+        aliases[_normalize_token(member.name)] = member
+        aliases[_normalize_token(member.name).replace("_", "")] = member
+    extras: Dict[str, Stage] = {
+        "bf": Stage.BATTLEFIELD,
+        "sbf": Stage.SMALL_BATTLEFIELD,
+        "battle_field_small": Stage.SMALL_BATTLEFIELD,
+        "big_bf": Stage.BIG_BATTLEFIELD,
+        "fd": Stage.FINAL_DESTINATION,
+        "ps1": Stage.POKEMON_STADIUM,
+        "ps2": Stage.POKEMON_STADIUM_2,
+        "sv": Stage.SMASHVILLE,
+        "tnc": Stage.TOWN_AND_CITY,
+        "town_city": Stage.TOWN_AND_CITY,
+        "kalos": Stage.KALOS_POKEMON_LEAGUE,
+        "unova": Stage.UNOVA_POKEMON_LEAGUE,
+        "hb": Stage.HOLLOW_BASTION,
+        "ys": Stage.YOSHIS_STORY,
+        "lylat": Stage.LYLAT_CRUISE,
+        "fod": Stage.FOUNTAIN_OF_DREAMS,
+        "dl": Stage.DREAM_LAND,
+        "dl64": Stage.DREAM_LAND,
+        "dream_land_64": Stage.DREAM_LAND,
+        "hyrule_temple": Stage.TEMPLE,
+        "kof": Stage.KING_OF_FIGHTERS_STADIUM,
+        "kof_stadium": Stage.KING_OF_FIGHTERS_STADIUM,
+        "minecraft": Stage.MINECRAFT_WORLD,
+        "garreg_mach": Stage.GARREG_MACH_MONASTERY,
+        "alrest": Stage.CLOUD_SEA_OF_ALREST,
+        "great_cave_offensive": Stage.THE_GREAT_CAVE_OFFENSIVE,
+        "3d_land": Stage.THREE_D_LAND,
+        "super_mario_3d_land": Stage.THREE_D_LAND,
+        "75m": Stage.SEVENTY_FIVE_M,
+        "warioware": Stage.WARIOWARE_INC,
+        "shadow_moses": Stage.SHADOW_MOSES_ISLAND,
+        "new_donk_city": Stage.NEW_DONK_CITY_HALL,
+        "jack_mementos": Stage.MEMENTOS,
+        "fe_colosseum": Stage.COLISEUM,
+    }
+    aliases.update(extras)
+    return aliases
+
+
+_STAGE_ALIASES: Dict[str, Stage] = _build_stage_aliases()
 
 
 class ActionState(IntEnum):
@@ -208,6 +437,16 @@ class ActionState(IntEnum):
     SPECIAL_S = 477
     SPECIAL_HI = 478
     SPECIAL_LW = 479
+
+
+# Verified SSBU v13.0.5 status-ID groups for high-level PlayerState combat helpers
+DAMAGE_STATUS_IDS: FrozenSet[int] = frozenset({71, 72, 73, 74, 75, 76, 77, 78, 79, 445})
+GUARD_STATUS_IDS: FrozenSet[int] = frozenset({27, 28, 29, 30})
+DODGE_STATUS_IDS: FrozenSet[int] = frozenset({31, 32, 33, 34})
+SMASH_STATUS_IDS: FrozenSet[int] = frozenset({45, 46, 47, 48, 49, 50, 51, 52, 53})
+ATTACK_STATUS_IDS: FrozenSet[int] = frozenset(
+    {39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 120, 476, 477, 478, 479}
+)
 
 
 class Fighter(IntEnum):
@@ -312,7 +551,14 @@ class Fighter(IntEnum):
 
     @property
     def internal_name(self) -> str:
-        """Internal SSBU fighter codename expected by ``SSBU_DEBUG_MATCH``."""
+        """Internal SSBU fighter codename (``FIGHTER_KIND_*``)."""
+        return FIGHTER_ID_TO_NAME[int(self)]
+
+    @property
+    def ui_name(self) -> str:
+        """Select-screen ``ui_chara_*`` codename expected by ``SSBU_DEBUG_MATCH``."""
+        if self in (Fighter.POPO, Fighter.NANA):
+            return "ice_climber"
         return FIGHTER_ID_TO_NAME[int(self)]
 
     @classmethod
@@ -431,10 +677,6 @@ FIGHTER_ID_TO_NAME: Dict[int, str] = {
 FIGHTER_NAME_TO_ID: Dict[str, int] = {name: fid for fid, name in FIGHTER_ID_TO_NAME.items()}
 
 
-def _normalize_token(name: str) -> str:
-    return name.strip().lower().replace("-", "_").replace(" ", "_").replace(".", "").replace("&", "and")
-
-
 def _build_fighter_aliases() -> Dict[str, int]:
     aliases: Dict[str, int] = {}
     for fid, internal in FIGHTER_ID_TO_NAME.items():
@@ -455,6 +697,7 @@ def _build_fighter_aliases() -> Dict[str, int]:
         "pythra": int(Fighter.PYRA_MYTHRA),
         "plant": int(Fighter.PIRANHA_PLANT),
         "ic": int(Fighter.POPO),
+        "ice_climber": int(Fighter.POPO),
         "ice_climbers": int(Fighter.POPO),
         "k_rool": int(Fighter.KING_K_ROOL),
         "mac": int(Fighter.LITTLE_MAC),
@@ -482,19 +725,20 @@ _FIGHTER_ALIASES: Dict[str, int] = _build_fighter_aliases()
 
 
 def resolve_fighter(fighter: Union[Fighter, int, str]) -> str:
-    """Resolve a Fighter enum, integer ID, English name, or codename to SSBU's internal name."""
+    """Resolve a Fighter enum, integer ID, English name, or codename to SSBU's ``ui_chara_*`` name."""
     if isinstance(fighter, Fighter):
-        return fighter.internal_name
+        return fighter.ui_name
     if isinstance(fighter, int):
         if fighter not in FIGHTER_ID_TO_NAME:
             raise ValueError(f"unknown fighter id: {fighter}")
-        return FIGHTER_ID_TO_NAME[fighter]
+        return Fighter(fighter).ui_name
     if isinstance(fighter, str):
         key = _normalize_token(fighter)
+        if key in ("ice_climber", "ice_climbers", "ic"):
+            return "ice_climber"
         fid = _FIGHTER_ALIASES.get(key)
         if fid is not None:
-            return FIGHTER_ID_TO_NAME[fid]
-        # Allow unknown/modded fighter codenames to pass through unchanged if non-empty
+            return Fighter(fid).ui_name
         stripped = fighter.strip()
         if stripped:
             return stripped
@@ -529,10 +773,17 @@ __all__ = [
     "Stage",
     "StageForm",
     "STAGE_FORM_ALIASES",
-    "resolve_stage_form",
+    "VERIFIED_STAGE_IDS",
+    "STAGE_ENUM_BY_ID",
     "STAGE_ID_MAP",
     "STAGE_NAME_BY_ID",
+    "resolve_stage_form",
     "ActionState",
+    "DAMAGE_STATUS_IDS",
+    "GUARD_STATUS_IDS",
+    "DODGE_STATUS_IDS",
+    "SMASH_STATUS_IDS",
+    "ATTACK_STATUS_IDS",
     "Fighter",
     "Character",
     "FIGHTER_ID_TO_NAME",

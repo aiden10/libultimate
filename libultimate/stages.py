@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple, Union
 
-from .enums import STAGE_ID_MAP, STAGE_NAME_BY_ID, Stage
+from .enums import STAGE_ENUM_BY_ID, Stage
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,12 +75,16 @@ class StageInfo:
         }
 
 
+# Verified live-probed v13.0.5 geometry for the 5 legal stages.
+# Note: Battlefield platforms are live-measured; Small Battlefield / PS2 / Smashville
+# blastzones and ledges are live-measured, and PlayerState.on_platform works across all
+# stages via grounded && y > floor_y + 3.0.
 STAGES: Dict[Stage, StageInfo] = {
     Stage.BATTLEFIELD: StageInfo(
         stage=Stage.BATTLEFIELD,
         name="battle_field",
         display_name="Battlefield",
-        stage_id=int(Stage.BATTLEFIELD),
+        stage_id=0x000,
         left_edge=-79.4,
         right_edge=79.4,
         floor_y=0.0,
@@ -99,7 +103,7 @@ STAGES: Dict[Stage, StageInfo] = {
         stage=Stage.SMALL_BATTLEFIELD,
         name="battle_field_s",
         display_name="Small Battlefield",
-        stage_id=int(Stage.SMALL_BATTLEFIELD),
+        stage_id=0x15B,
         left_edge=-78.8,
         right_edge=78.8,
         floor_y=0.0,
@@ -114,7 +118,7 @@ STAGES: Dict[Stage, StageInfo] = {
         stage=Stage.FINAL_DESTINATION,
         name="end",
         display_name="Final Destination",
-        stage_id=int(Stage.FINAL_DESTINATION),
+        stage_id=0x003,
         left_edge=-79.1,
         right_edge=79.1,
         floor_y=0.0,
@@ -129,7 +133,7 @@ STAGES: Dict[Stage, StageInfo] = {
         stage=Stage.POKEMON_STADIUM_2,
         name="poke_stadium2",
         display_name="Pokemon Stadium 2",
-        stage_id=int(Stage.POKEMON_STADIUM_2),
+        stage_id=0x06B,
         left_edge=-93.7,
         right_edge=93.7,
         floor_y=0.0,
@@ -144,7 +148,7 @@ STAGES: Dict[Stage, StageInfo] = {
         stage=Stage.SMASHVILLE,
         name="animal_village",
         display_name="Smashville",
-        stage_id=int(Stage.SMASHVILLE),
+        stage_id=0x05F,
         left_edge=-70.2,
         right_edge=70.2,
         floor_y=0.0,
@@ -160,39 +164,43 @@ STAGES: Dict[Stage, StageInfo] = {
 LEGAL_STAGES: Dict[str, Dict[str, Any]] = {info.name: info.to_dict() for info in STAGES.values()}
 
 
-def resolve_stage(stage: Any) -> Optional[str]:
-    """Normalize a Stage enum, raw ID, name/alias, or GameState to its canonical debug stage name."""
+def resolve_stage_enum(stage: Any) -> Optional[Stage]:
+    """Normalize any Stage enum, name/alias, verified stage ID, or GameState to a :class:`Stage`."""
     if stage is None:
         return None
-    if hasattr(stage, "stage_id"):
-        stage = stage.stage_id
     if isinstance(stage, Stage):
-        return STAGE_NAME_BY_ID.get(int(stage))
-    if isinstance(stage, int):
-        return STAGE_NAME_BY_ID.get(int(stage))
+        return stage
+    if hasattr(stage, "stage_id") and not isinstance(stage, (int, str)):
+        stage = stage.stage_id
+    if isinstance(stage, int) and not isinstance(stage, bool):
+        return STAGE_ENUM_BY_ID.get(stage)
     if isinstance(stage, str):
-        key = stage.strip().lower().replace("-", "_").replace(" ", "_")
-        st = STAGE_ID_MAP.get(key)
-        if st is not None:
-            return STAGE_NAME_BY_ID[int(st)]
-        if key in LEGAL_STAGES:
-            return key
+        try:
+            return Stage.from_name(stage)
+        except ValueError:
+            return None
     return None
 
 
-def resolve_stage_enum(stage: Any) -> Optional[Stage]:
-    """Normalize a stage name, alias, raw ID, or GameState to a ``Stage`` enum."""
-    name = resolve_stage(stage)
-    if name is None:
-        return None
-    return STAGE_ID_MAP.get(name)
+def resolve_stage(stage: Any) -> Optional[str]:
+    """Normalize a Stage enum, raw ID, name/alias, or GameState to its ``ui_stage_*`` codename."""
+    st = resolve_stage_enum(stage)
+    if st is not None:
+        return st.value
+    return None
+
+
+def has_stage_geometry(stage: Any) -> bool:
+    """Return True if verified ledge/blastzone geometry is available for ``stage``."""
+    st = resolve_stage_enum(stage)
+    return st is not None and st in STAGES
 
 
 def get_stage_info(stage: Any) -> StageInfo:
-    """Return ``StageInfo`` for any recognized stage identifier."""
+    """Return :class:`StageInfo` for any stage with verified geometry."""
     st = resolve_stage_enum(stage)
     if st is None or st not in STAGES:
-        raise KeyError(f"unknown stage: {stage!r}")
+        raise KeyError(f"no verified geometry for stage: {stage!r}")
     return STAGES[st]
 
 
@@ -262,6 +270,7 @@ __all__ = [
     "StageInfo",
     "STAGES",
     "LEGAL_STAGES",
+    "has_stage_geometry",
     "resolve_stage",
     "resolve_stage_enum",
     "get_stage_info",

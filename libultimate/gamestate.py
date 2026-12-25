@@ -10,6 +10,13 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Union
 
 from .enums import (
+    ATTACK_STATUS_IDS,
+    DAMAGE_STATUS_IDS,
+    DODGE_STATUS_IDS,
+    GUARD_STATUS_IDS,
+    SMASH_STATUS_IDS,
+    STAGE_ID_MAP,
+    STAGE_NAME_BY_ID,
     ActionFlags,
     ActionState,
     Button,
@@ -18,14 +25,18 @@ from .enums import (
     MatchState,
     Port,
     SituationKind,
-    STAGE_ID_MAP,
-    STAGE_NAME_BY_ID,
     Stage,
     StateFlags,
     action_state_from_id,
     fighter_from_id,
 )
-from .stages import StageInfo, compute_is_offstage, get_stage_info, resolve_stage_enum
+from .stages import (
+    StageInfo,
+    compute_is_offstage,
+    distance_to_edge as _stage_distance_to_edge,
+    get_stage_info,
+    has_stage_geometry,
+)
 
 
 IPC_VERSION = 2
@@ -96,6 +107,7 @@ class PlayerState:
     # Non-serialized context attached by GameState for accurate stage-aware properties
     _stage_id: Optional[int] = field(default=None, repr=False, compare=False)
 
+    # ---- identity & status properties -------------------------------------
     @property
     def fighter(self) -> Optional[Fighter]:
         """Resolved ``Fighter`` enum, or ``None`` if absent/unrecognized."""
@@ -123,20 +135,36 @@ class PlayerState:
         except ValueError:
             return SituationKind.NONE
 
+    # ---- spatial & movement properties ------------------------------------
     @property
     def grounded(self) -> bool:
         return bool(self.on_ground)
 
     @property
+    def facing_right(self) -> bool:
+        return int(self.facing) >= 0
+
+    @property
+    def facing_left(self) -> bool:
+        return int(self.facing) < 0
+
+    def is_facing(self, other: "PlayerState") -> bool:
+        """Return True if this fighter is facing toward ``other`` horizontally."""
+        dx = float(other.x) - float(self.x)
+        if abs(dx) < 1e-6:
+            return True
+        return (dx > 0.0 and self.facing_right) or (dx < 0.0 and self.facing_left)
+
+    @property
     def offstage(self) -> bool:
         """True if the fighter is airborne outside the stage edges or below stage floor.
 
-        Uses the parent ``GameState``'s stage geometry when available (since the raw IPC
-        ``is_offstage`` byte is always 0 on v13.0.5), falling back to the raw IPC flag.
+        Uses the parent ``GameState``'s verified stage geometry when available (since the
+        raw IPC ``is_offstage`` byte is always 0 on v13.0.5), falling back to the raw flag.
         """
         if self.is_offstage:
             return True
-        if self._stage_id is not None and resolve_stage_enum(self._stage_id) is not None:
+        if self._stage_id is not None and has_stage_geometry(self._stage_id):
             return compute_is_offstage(self.x, self.y, self._stage_id, on_ground=self.grounded)
         return False
 
@@ -146,9 +174,59 @@ class PlayerState:
         if not self.grounded:
             return False
         floor_y = 0.0
-        if self._stage_id is not None and resolve_stage_enum(self._stage_id) is not None:
+        if self._stage_id is not None and has_stage_geometry(self._stage_id):
             floor_y = get_stage_info(self._stage_id).floor_y
         return self.y > floor_y + 3.0
+
+    @property
+    def distance_to_edge(self) -> Optional[float]:
+        """Signed horizontal distance inside the nearest ledge (>0 onstage, <0 offstage)."""
+        if self._stage_id is not None and has_stage_geometry(self._stage_id):
+            return _stage_distance_to_edge(self.x, self._stage_id)
+        return None
+
+    @property
+    def distance_to_bottom_blast(self) -> Optional[float]:
+        """Vertical clearance above the bottom blastzone (``None`` if stage geometry unknown)."""
+        if self._stage_id is not None and has_stage_geometry(self._stage_id):
+            return float(self.y) - get_stage_info(self._stage_id).bottom_blast
+        return None
+
+    # ---- high-level combat state helpers ----------------------------------
+    @property
+    def in_hitstun(self) -> bool:
+        return self.hitstun_frames > 0.0 or int(self.status_id) in DAMAGE_STATUS_IDS
+
+    @property
+    def in_shieldstun(self) -> bool:
+        return self.shieldstun_frames > 0.0 or int(self.status_id) == int(ActionState.GUARD_DAMAGE)
+
+    @property
+    def is_shielding(self) -> bool:
+        return int(self.status_id) in GUARD_STATUS_IDS
+
+    @property
+    def is_dodging(self) -> bool:
+        return int(self.status_id) in DODGE_STATUS_IDS
+
+    @property
+    def is_in_smash(self) -> bool:
+        return int(self.status_id) in SMASH_STATUS_IDS
+
+    @property
+    def is_attacking(self) -> bool:
+        return int(self.status_id) in ATTACK_STATUS_IDS
+
+    @property
+    def is_on_ledge(self) -> bool:
+        return (
+            int(self.status_id) == int(ActionState.CLIFF_WAIT)
+            or int(self.situation_kind) == int(SituationKind.CLIFF)
+        )
+
+    @property
+    def is_dead(self) -> bool:
+        return int(self.status_id) == int(ActionState.DEAD)
 
     @property
     def invincible(self) -> bool:
@@ -211,22 +289,28 @@ class GameState:
             raise IndexError(f"port must be 0 or 1, got {port!r}")
         return self.players[1 - idx]
 
+    def dx(self, port: Union[Port, int] = Port.P1) -> float:
+        """Signed horizontal offset from ``player(port)`` to ``opponent(port)``."""
+        return float(self.opponent(port).x) - float(self.player(port).x)
+
+    def dy(self, port: Union[Port, int] = Port.P1) -> float:
+        """Signed vertical offset from ``player(port)`` to ``opponent(port)``."""
+        return float(self.opponent(port).y) - float(self.player(port).y)
+
+    @property
+    def facing_each_other(self) -> bool:
+        """True if P1 and P2 are both facing toward one another."""
+        return self.p1.is_facing(self.p2) and self.p2.is_facing(self.p1)
+
     @property
     def stage(self) -> Optional[Stage]:
-        try:
-            return Stage(self.stage_id)
-        except ValueError:
-            return None
+        return Stage.from_id(self.stage_id)
 
     @property
     def stage_info(self) -> Optional[StageInfo]:
-        st = self.stage
-        if st is None:
+        if not has_stage_geometry(self.stage_id):
             return None
-        try:
-            return get_stage_info(st)
-        except KeyError:
-            return None
+        return get_stage_info(self.stage_id)
 
     @property
     def in_game(self) -> bool:

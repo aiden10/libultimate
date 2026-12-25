@@ -17,10 +17,32 @@ def test_fighter_resolution():
     assert ult.resolve_fighter(ult.Fighter.PYRA_MYTHRA) == "element"
     assert ult.resolve_fighter(7) == "fox"
     assert ult.resolve_fighter("aegis") == "element"
+    assert ult.resolve_fighter("ice climbers") == "ice_climber"
+    assert ult.resolve_fighter(ult.Fighter.POPO) == "ice_climber"
     assert ult.Character is ult.Fighter
 
     with pytest.raises(ValueError):
         ult.Fighter.from_name("not_a_real_character")
+
+
+def test_all_116_stages_and_lookup():
+    assert len(ult.Stage) == 116
+    assert ult.Stage.FINAL_DESTINATION == "end"
+    assert ult.Stage.FINAL_DESTINATION.stage_id == 0x003
+    assert ult.Stage.HOLLOW_BASTION == "trail_castle"
+    assert ult.Stage.HOLLOW_BASTION.stage_id is None
+    assert ult.Stage(0x003) is ult.Stage.FINAL_DESTINATION
+    assert ult.Stage("fd") is ult.Stage.FINAL_DESTINATION
+    assert ult.Stage.from_name("Hollow Bastion") is ult.Stage.HOLLOW_BASTION
+    assert ult.Stage.from_name("Yoshi's Story") is ult.Stage.YOSHIS_STORY
+    assert ult.Stage.from_name("town & city") is ult.Stage.TOWN_AND_CITY
+    assert ult.Stage.from_name("mementos") is ult.Stage.MEMENTOS
+    assert ult.Stage.from_id(0x06B) is ult.Stage.POKEMON_STADIUM_2
+    assert ult.Stage.from_id(99999) is None
+    assert ult.has_stage_geometry(ult.Stage.BATTLEFIELD)
+    assert not ult.has_stage_geometry(ult.Stage.HOLLOW_BASTION)
+    assert ult.resolve_stage("hollow bastion") == "trail_castle"
+    assert ult.resolve_stage(ult.Stage.MINECRAFT_WORLD) == "pickel_world"
 
 
 def test_stage_resolution_and_geometry():

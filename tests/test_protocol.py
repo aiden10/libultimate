@@ -16,7 +16,7 @@ from libultimate.gamestate import (
 )
 
 
-def _sample_state(*, stage_id: int = int(ult.Stage.BATTLEFIELD)) -> ult.GameState:
+def _sample_state(*, stage_id: int = ult.Stage.BATTLEFIELD.stage_id) -> ult.GameState:
     p1 = ult.PlayerState(
         fighter_id=int(ult.Fighter.GANONDORF),
         entry_id=0,
@@ -127,7 +127,7 @@ def test_gamestate_ergonomics_and_offstage():
 
 
 def test_player_on_platform_detection():
-    st = _sample_state(stage_id=int(ult.Stage.BATTLEFIELD))
+    st = _sample_state(stage_id=ult.Stage.BATTLEFIELD.stage_id)
     st.p1.y = 24.13
     st.p1.on_ground = 1
     assert st.p1.on_platform

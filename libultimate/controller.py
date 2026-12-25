@@ -17,6 +17,7 @@ from .gamestate import (
 
 if TYPE_CHECKING:
     from .console import Console
+    from .macros import InputMacro, MacroRunner
 
 
 def clamp(v: float, lo: float = -1.0, hi: float = 1.0) -> float:
@@ -108,8 +109,38 @@ class PortController:
         self.port: Port = _validate_port(port)
         self.console: Optional["Console"] = console
         self._action: ControllerAction = ControllerAction.passthrough()
+        self._macros: Optional["MacroRunner"] = None
         if console is not None:
             console._register_controller(self)
+
+    @property
+    def has_macro(self) -> bool:
+        """True if a queued multi-frame :class:`InputMacro` still has frames remaining."""
+        return self._macros is not None and self._macros.active
+
+    def queue_macro(self, macro: "InputMacro", *, replace: bool = False) -> "PortController":
+        """Enqueue a multi-frame :class:`InputMacro` to execute via :meth:`step_macro`."""
+        if self._macros is None:
+            from .macros import MacroRunner
+            self._macros = MacroRunner()
+        self._macros.enqueue(macro, replace=replace)
+        return self
+
+    def cancel_macro(self) -> "PortController":
+        """Clear any queued multi-frame macro steps."""
+        if self._macros is not None:
+            self._macros.cancel()
+        return self
+
+    def step_macro(self) -> bool:
+        """Apply the next queued macro frame to this controller (returns True if applied)."""
+        if self._macros is None:
+            return False
+        act = self._macros.next_action()
+        if act is None:
+            return False
+        self._action = act
+        return True
 
     @property
     def current(self) -> ControllerAction:
