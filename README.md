@@ -1,25 +1,23 @@
 # libultimate
 
-A clean, `libmelee`-inspired Python library for writing **Super Smash Bros. Ultimate** (v13.0.5) bots, scripted opponents, and reinforcement-learning environments on top of **OpenSmash-Ultimate** and its native ControlModule IPC bridge.
+A `libmelee`-inspired Python library for writing **Super Smash Bros. Ultimate** bots, scripted opponents, and reinforcement-learning environments on top of **OpenSmash-Ultimate**.
 
 ---
 
 ## Highlights
 
-- **`libmelee`-style imperative loop** (`console.run()` → `console.connect()` → `console.step()` + `PortController.flush()`) **and** high-throughput callback loops (`serve()`, `serve_matches()`).
+- **`libmelee`-style imperative loop** (`console.run()` → `console.connect()` → `console.step()` + `PortController.flush()`) and callback loops (`serve()`, `serve_matches()`).
 - **Complete SSBU v13.0.5 enums**: all **116 stages** (`Stage`) and **96 fighters** (`Fighter` / `Character`), plus `StageForm` (`NORMAL` / `BATTLEFIELD` / `OMEGA`), `ActionState`, `Button`, `Stick`, and `Port`.
 - **Combat helpers & multi-frame macros**: `player.offstage`, `player.in_hitstun`, `player.is_shielding`, `player.is_on_ledge`, `player.is_facing(opp)`, `player.distance_to_edge`, plus built-in macros (`short_hop`, `short_hop_aerial`, `smash_attack`, `up_b_recovery`, `air_dodge`, `shield_grab`, `dash_dance`).
 - **Config-in-code, machine-wide discovery, or CLI/kwargs**: define `ConsoleConfig` and `MatchConfig` once in code, save a `libultimate.toml` via `python -m libultimate init`, or override any field via kwargs / CLI flags.
 - **Pause-safe & fast crash detection**: `read_timeout` defaults to `None` (never times out while the game is paused or alive, while still failing immediately with `ProcessExitedError` + the tail of `worker.log` if OpenSmash exits early; pass `read_timeout=60.0` for headless RL hang watchdogs). `python -m libultimate check` verifies your paths and native bridge mod.
-- **Cross-platform IPC transports**: Windows Named Pipes (`\\.\pipe\ssbu_ipc_<id>`), POSIX Unix Domain Sockets (`unix:///tmp/ssbu_ipc_<id>.sock`), and cross-platform localhost TCP (`tcp://127.0.0.1:<port>`).
-- **Zero required dependencies** (pure Python stdlib); optional `[replay]` (`numpy`) and `[gym]` (`gymnasium` + `numpy`) extras.
 
 ---
 
 ## Installation
 
 ```bash
-# Core library (zero third-party dependencies)
+# Core library
 pip install -e .
 
 # With .npz replay recording/validation support (numpy)
@@ -32,7 +30,7 @@ pip install -e ".[gym]"
 pip install -e ".[all,dev]"
 ```
 
-### Build the Native Bridge Mods (Required on Windows)
+### Build the Native Bridge Mods
 
 `libultimate` needs **`bridge_mod.dll`** loaded into OpenSmash-Ultimate via `SSBU_MODS` — it is the native hook mod that reads fighter state each frame, connects to the IPC pipe, and injects controller overrides. Without it, `ssbu.exe` boots normally and never connects to IPC.
 
@@ -209,13 +207,6 @@ env.close()
 ## Stages, Stage Forms, Fighters & Match Options
 
 See **[docs/REFERENCE.md](docs/REFERENCE.md)** for the complete reference of all **116 `Stage` enum members**, **96 `Fighter` enum members**, stage forms (`normal`, `battlefield`, `omega`), costumes, item levels, and `MatchConfig` fields (note: OpenSmash-Ultimate's `SSBU_DEBUG_MATCH` does not currently support overriding music/BGM).
-
----
-
-## Cross-Platform Support
-
-- **Windows**: Default Win32 Named Pipes (`\\.\pipe\ssbu_ipc_<id>`), matching OpenSmash-Ultimate's native Windows mod loader (`hook_host.c`) and `native_bridge/bridge_mod.cpp`.
-- **Linux / macOS**: The Python client supports `build-linux/ssbu` / `build-mac/ssbu`, POSIX Unix Domain Sockets (`/tmp/ssbu_ipc_<id>.sock`), and localhost TCP (`endpoint="tcp://127.0.0.1:<port>"`, also useful for WSL2 → Windows). However, OpenSmash's `build_mod.py` / `hook_host.c` currently loads native mods on Windows only, and `native_bridge/bridge_mod.cpp` currently uses Win32 Named Pipes — so live engine control on Linux/macOS requires porting both the mod loader and bridge transport first. (Offline replay analysis, config tooling, and tests work on all platforms.)
 
 ---
 
