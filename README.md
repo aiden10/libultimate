@@ -32,6 +32,31 @@ pip install -e ".[gym]"
 pip install -e ".[all,dev]"
 ```
 
+### Build the Native Bridge Mods (Required on Windows)
+
+`libultimate` needs **`bridge_mod.dll`** loaded into OpenSmash-Ultimate via `SSBU_MODS` — it is the native hook mod that reads fighter state each frame, connects to the IPC pipe, and injects controller overrides. Without it, `ssbu.exe` boots normally and never connects to IPC.
+
+The C++ source lives in [`native_bridge/`](native_bridge/):
+- [`native_bridge/bridge_mod.cpp`](native_bridge/bridge_mod.cpp) — **required** ControlModule & state IPC bridge (`bridge_mod.dll`).
+- [`native_bridge/ipc_protocol.h`](native_bridge/ipc_protocol.h) — shared binary packet layout (`StatePacket` 256 B / `ActionPacket` 56 B).
+- [`native_bridge/headless_patch.cpp`](native_bridge/headless_patch.cpp) — **optional** diagnostic companion (`headless_patch.dll`) that logs and sanity-checks `SSBU_*` worker env vars at startup (OpenSmash's runtime already implements headless/fast-forward/mute itself).
+
+Build them using OpenSmash-Ultimate's `build_mod.py` helper (run from inside your `OpenSmash-Ultimate` folder):
+
+```powershell
+# Required: builds bridge_mod.dll into your chosen mods folder
+python ssbu-recomp\fighter_sdk\tools\build_mod.py C:\path\to\libultimate\native_bridge\bridge_mod.cpp C:\path\to\mods
+
+# Optional: builds headless_patch.dll (env-var logging companion)
+python ssbu-recomp\fighter_sdk\tools\build_mod.py C:\path\to\libultimate\native_bridge\headless_patch.cpp C:\path\to\mods
+```
+
+*(If `libultimate` is next to `OpenSmash-Ultimate`, you can use `..\libultimate\native_bridge\bridge_mod.cpp` and `..\libultimate\mods`.)*
+
+Then point `mods_dir` / `LIBULTIMATE_MODS_DIR` at that output folder.
+
+---
+
 ### One-Time Machine Setup & Diagnostics
 
 ```bash
@@ -189,8 +214,8 @@ See **[docs/REFERENCE.md](docs/REFERENCE.md)** for the complete reference of all
 
 ## Cross-Platform Support
 
-- **Windows**: Default Win32 Named Pipes (`\\.\pipe\ssbu_ipc_<id>`), matches OpenSmash-Ultimate's primary Windows build.
-- **Linux / macOS**: `Console` automatically resolves `build-linux/ssbu` / `build-mac/ssbu` and uses POSIX Unix Domain Sockets (`/tmp/ssbu_ipc_<id>.sock`), or pass `endpoint="tcp://127.0.0.1:<port>"` on any OS (including WSL2 → Windows). Note that your native bridge mod also needs to be built for the target OS and transport.
+- **Windows**: Default Win32 Named Pipes (`\\.\pipe\ssbu_ipc_<id>`), matching OpenSmash-Ultimate's native Windows mod loader (`hook_host.c`) and `native_bridge/bridge_mod.cpp`.
+- **Linux / macOS**: The Python client supports `build-linux/ssbu` / `build-mac/ssbu`, POSIX Unix Domain Sockets (`/tmp/ssbu_ipc_<id>.sock`), and localhost TCP (`endpoint="tcp://127.0.0.1:<port>"`, also useful for WSL2 → Windows). However, OpenSmash's `build_mod.py` / `hook_host.c` currently loads native mods on Windows only, and `native_bridge/bridge_mod.cpp` currently uses Win32 Named Pipes — so live engine control on Linux/macOS requires porting both the mod loader and bridge transport first. (Offline replay analysis, config tooling, and tests work on all platforms.)
 
 ---
 

@@ -120,22 +120,40 @@ def check_setup(
             )
         )
 
-    # 4. Native bridge mods directory + compiled library
+    # 4. Native bridge mods directory + compiled bridge_mod library
     if not console.mods_dir.is_dir():
         items.append(
             CheckItem(
                 "mods_dir",
                 "fail",
                 f"directory not found: {console.mods_dir}",
-                hint="Set LIBULTIMATE_MODS_DIR or pass mods_dir=... pointing to your native bridge mod.",
+                hint=(
+                    "Set LIBULTIMATE_MODS_DIR or pass mods_dir=... pointing to your built bridge_mod.dll "
+                    "(build with OpenSmash's ssbu-recomp/fighter_sdk/tools/build_mod.py)."
+                ),
             )
         )
     else:
         libs = _find_native_mods(console.mods_dir)
-        if libs:
+        has_bridge_mod = any(p.stem.lower() == "bridge_mod" for p in libs)
+        if libs and has_bridge_mod:
             names = ", ".join(p.name for p in libs[:4])
             extra = f" (+{len(libs) - 4} more)" if len(libs) > 4 else ""
             items.append(CheckItem("mods_dir", "ok", f"{console.mods_dir} ({names}{extra})"))
+        elif libs:
+            names = ", ".join(p.name for p in libs[:4])
+            extra = f" (+{len(libs) - 4} more)" if len(libs) > 4 else ""
+            items.append(
+                CheckItem(
+                    "mods_dir",
+                    "warn",
+                    f"{console.mods_dir} has {names}{extra}, but no bridge_mod library was found",
+                    hint=(
+                        "Build native_bridge/bridge_mod.cpp with OpenSmash's "
+                        "ssbu-recomp/fighter_sdk/tools/build_mod.py (headless_patch.dll is optional)."
+                    ),
+                )
+            )
         else:
             exts = "/".join(_native_mod_extensions())
             items.append(
@@ -143,7 +161,10 @@ def check_setup(
                     "mods_dir",
                     "warn",
                     f"{console.mods_dir} exists, but contains no {exts} native bridge library",
-                    hint="Without the compiled native bridge mod, OpenSmash will boot but never connect to IPC.",
+                    hint=(
+                        "Build native_bridge/bridge_mod.cpp into this folder using OpenSmash's "
+                        "ssbu-recomp/fighter_sdk/tools/build_mod.py (headless_patch.dll is optional)."
+                    ),
                 )
             )
 

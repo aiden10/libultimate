@@ -189,11 +189,19 @@ def test_doctor_check_setup_and_cli(tmp_path, capsys):
     mods = tmp_path / "Mods"
     mods.mkdir()
     lib_ext = ".dll" if ult.console.sys.platform == "win32" else ".so"
-    (mods / f"ssbu_bridge{lib_ext}").write_bytes(b"lib")
+    other_lib = mods / f"headless_patch{lib_ext}"
+    other_lib.write_bytes(b"lib")
 
+    warn_cfg = ult.ConsoleConfig(opensmash_path=os_root, mods_dir=mods)
+    rep_warn = ult.check_setup(warn_cfg, discover=False)
+    assert rep_warn.ok
+    assert any("bridge_mod" in w.detail for w in rep_warn.warnings)
+
+    (mods / f"bridge_mod{lib_ext}").write_bytes(b"bridge")
     good_cfg = ult.ConsoleConfig(opensmash_path=os_root, mods_dir=mods)
     rep_ok = ult.check_setup(good_cfg, discover=False)
     assert rep_ok.ok
+    assert not rep_ok.warnings
     assert "READY" in rep_ok.format()
 
     # CLI subcommands
