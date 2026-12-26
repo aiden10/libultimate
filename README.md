@@ -10,7 +10,7 @@ A clean, `libmelee`-inspired Python library for writing **Super Smash Bros. Ulti
 - **Complete SSBU v13.0.5 enums**: all **116 stages** (`Stage`) and **96 fighters** (`Fighter` / `Character`), plus `StageForm` (`NORMAL` / `BATTLEFIELD` / `OMEGA`), `ActionState`, `Button`, `Stick`, and `Port`.
 - **Combat helpers & multi-frame macros**: `player.offstage`, `player.in_hitstun`, `player.is_shielding`, `player.is_on_ledge`, `player.is_facing(opp)`, `player.distance_to_edge`, plus built-in macros (`short_hop`, `short_hop_aerial`, `smash_attack`, `up_b_recovery`, `air_dodge`, `shield_grab`, `dash_dance`).
 - **Config-in-code, machine-wide discovery, or CLI/kwargs**: define `ConsoleConfig` and `MatchConfig` once in code, save a `libultimate.toml` via `python -m libultimate init`, or override any field via kwargs / CLI flags.
-- **Fast crash detection & setup doctor**: `connect()` and `step()` fail immediately with the tail of `worker.log` if OpenSmash exits early, and `python -m libultimate check` verifies your paths and native bridge mod.
+- **Pause-safe & fast crash detection**: `read_timeout` defaults to `None` (never times out while the game is paused or alive, while still failing immediately with `ProcessExitedError` + the tail of `worker.log` if OpenSmash exits early; pass `read_timeout=60.0` for headless RL hang watchdogs). `python -m libultimate check` verifies your paths and native bridge mod.
 - **Cross-platform IPC transports**: Windows Named Pipes (`\\.\pipe\ssbu_ipc_<id>`), POSIX Unix Domain Sockets (`unix:///tmp/ssbu_ipc_<id>.sock`), and cross-platform localhost TCP (`tcp://127.0.0.1:<port>`).
 - **Zero required dependencies** (pure Python stdlib); optional `[replay]` (`numpy`) and `[gym]` (`gymnasium` + `numpy`) extras.
 

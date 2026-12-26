@@ -264,3 +264,75 @@ def test_gym_ultimate_env_offline_episode():
     # Frame 3 action had ATTACK pressed; Frame 4 action had SPECIAL pressed
     assert received[2][2].players[0].buttons == int(ult.Button.ATTACK)
     assert received[3][2].players[0].buttons == int(ult.Button.SPECIAL)
+
+
+def test_pause_never_times_out_by_default_and_explicit_timeout_still_works():
+    # Default read_timeout is None (pause-safe), and None overrides a finite config value
+    assert ult.ConsoleConfig().read_timeout is None
+    assert ult.Console(endpoint="tcp://127.0.0.1:0").read_timeout is None
+    cfg_finite = ult.ConsoleConfig(read_timeout=15.0)
+    assert ult.Console(cfg_finite, read_timeout=None, endpoint="tcp://127.0.0.1:0").read_timeout is None
+
+    # Simulate a mid-match pause spanning several transport poll_intervals -> must NOT time out
+    states = [_make_state(1), _make_state(2)]
+    received: List[Tuple[int, int, ult.Controller]] = []
+
+    def _pausing_tcp_client(host: str, port: int) -> None:
+        sock = socket.create_connection((host, port), timeout=5.0)
+        try:
+            # Frame 1
+            sock.sendall(ult.pack_state_packet(states[0]))
+            raw = sock.recv(ACTION_PACKET_SIZE)
+            received.append((1, 0, ult.Controller.from_bytes(raw)))
+            # Pause for 0.35s (7x poll_interval of 0.05s)
+            time.sleep(0.35)
+            # Unpause -> Frame 2
+            sock.sendall(ult.pack_state_packet(states[1]))
+            raw2 = sock.recv(ACTION_PACKET_SIZE)
+            received.append((2, 0, ult.Controller.from_bytes(raw2)))
+        finally:
+            sock.close()
+
+    with ult.Console(endpoint="tcp://127.0.0.1:0", connect_timeout=5.0) as console:
+        console._transport.poll_interval = 0.05
+        assert console.read_timeout is None
+        console.open_transport()
+        port = int(console.endpoint.rsplit(":", 1)[1])
+        t = threading.Thread(target=_pausing_tcp_client, args=("127.0.0.1", port), daemon=True)
+        t.start()
+
+        console.connect()
+        s1 = console.step()
+        assert s1 is not None and s1.frame == 1
+        console.send(ult.Controller())
+
+        # Waits peacefully through the pause with no TimeoutError
+        s2 = console.step()
+        assert s2 is not None and s2.frame == 2
+        console.send(ult.Controller())
+        t.join(timeout=5.0)
+
+    assert len(received) == 2
+
+    # Explicit finite read_timeout still raises TimeoutError when the engine goes silent
+    hold_open = threading.Event()
+
+    def _silent_tcp_client(host: str, port: int) -> None:
+        sock = socket.create_connection((host, port), timeout=5.0)
+        try:
+            hold_open.wait(timeout=5.0)
+        finally:
+            sock.close()
+
+    with ult.Console(endpoint="tcp://127.0.0.1:0", read_timeout=0.15, connect_timeout=5.0) as console:
+        console._transport.poll_interval = 0.05
+        console.open_transport()
+        port = int(console.endpoint.rsplit(":", 1)[1])
+        t = threading.Thread(target=_silent_tcp_client, args=("127.0.0.1", port), daemon=True)
+        t.start()
+        console.connect()
+        with pytest.raises(TimeoutError):
+            console.step()
+        hold_open.set()
+        t.join(timeout=5.0)
+

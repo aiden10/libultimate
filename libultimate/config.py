@@ -58,8 +58,8 @@ class ConsoleConfig:
     pipe_name: Optional[str] = None
     endpoint: Optional[str] = None
     copy_shader_cache: bool = True
-    read_timeout: float = 30.0
-    connect_timeout: float = 300.0
+    read_timeout: Optional[float] = None       # None = never time out while game is alive (safe to pause)
+    connect_timeout: Optional[float] = 300.0   # None = wait indefinitely until connected or process exits
 
     # Launch / runtime defaults (None lets run()/launch() choose its standard default)
     headless: Optional[bool] = None

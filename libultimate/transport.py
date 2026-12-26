@@ -45,7 +45,7 @@ class IPCTransport(ABC):
     @abstractmethod
     def accept(
         self,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> None: ...
@@ -54,7 +54,7 @@ class IPCTransport(ABC):
     def read_exact(
         self,
         n: int,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> Optional[bytes]: ...
@@ -63,7 +63,7 @@ class IPCTransport(ABC):
     def write_all(
         self,
         data: bytes,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> None: ...
@@ -176,39 +176,41 @@ class WindowsPipeTransport(IPCTransport):
 
     def _wait_event(
         self,
-        timeout: float,
+        timeout: Optional[float],
         what: str,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> None:
-        deadline = time.monotonic() + float(timeout)
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                _k32.CancelIo(self._pipe)
-                if check_alive is not None:
-                    check_alive()
-                raise TimeoutError(f"timed out waiting for {what} ({timeout:.1f}s)")
-            slice_s = min(remaining, self.poll_interval) if check_alive is not None else remaining
-            ms = max(1, int(slice_s * 1000))
-            w = _k32.WaitForSingleObject(self._event, ms)
-            if w == WAIT_OBJECT_0:
-                return
-            if w == WAIT_TIMEOUT:
-                if check_alive is not None:
-                    try:
-                        check_alive()
-                    except BaseException:
+        deadline = None if timeout is None else (time.monotonic() + float(timeout))
+        try:
+            while True:
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
                         _k32.CancelIo(self._pipe)
-                        raise
-                continue
-            err = ctypes.get_last_error()
+                        if check_alive is not None:
+                            check_alive()
+                        raise TimeoutError(f"timed out waiting for {what} ({timeout:.1f}s)")
+                    slice_s = min(remaining, self.poll_interval)
+                else:
+                    slice_s = self.poll_interval
+                ms = max(1, int(slice_s * 1000))
+                w = _k32.WaitForSingleObject(self._event, ms)
+                if w == WAIT_OBJECT_0:
+                    return
+                if w == WAIT_TIMEOUT:
+                    if check_alive is not None:
+                        check_alive()
+                    continue
+                err = ctypes.get_last_error()
+                raise OSError(err, f"WaitForSingleObject failed while waiting for {what}")
+        except BaseException:
             _k32.CancelIo(self._pipe)
-            raise OSError(err, f"WaitForSingleObject failed while waiting for {what}")
+            raise
 
     def accept(
         self,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> None:
@@ -236,18 +238,20 @@ class WindowsPipeTransport(IPCTransport):
     def read_exact(
         self,
         n: int,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> Optional[bytes]:
-        deadline = time.monotonic() + float(timeout)
+        deadline = None if timeout is None else (time.monotonic() + float(timeout))
         out = bytearray()
         while len(out) < n:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                if check_alive is not None:
-                    check_alive()
-                raise TimeoutError(f"timed out reading {n} bytes ({len(out)} received)")
+            remaining: Optional[float] = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if check_alive is not None:
+                        check_alive()
+                    raise TimeoutError(f"timed out reading {n} bytes ({len(out)} received)")
             buf = ctypes.create_string_buffer(n - len(out))
             got = wt.DWORD(0)
             ov = OVERLAPPED()
@@ -275,18 +279,20 @@ class WindowsPipeTransport(IPCTransport):
     def write_all(
         self,
         data: bytes,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> None:
-        deadline = time.monotonic() + float(timeout)
+        deadline = None if timeout is None else (time.monotonic() + float(timeout))
         sent = 0
         while sent < len(data):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                if check_alive is not None:
-                    check_alive()
-                raise TimeoutError("timed out writing ActionPacket")
+            remaining: Optional[float] = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if check_alive is not None:
+                        check_alive()
+                    raise TimeoutError("timed out writing ActionPacket")
             chunk = data[sent:]
             buf = ctypes.create_string_buffer(chunk, len(chunk))
             wrote = wt.DWORD(0)
@@ -332,7 +338,7 @@ class _SocketTransport(IPCTransport):
 
     def accept(
         self,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> None:
@@ -340,14 +346,18 @@ class _SocketTransport(IPCTransport):
         assert self._server is not None
         if self._conn is not None:
             return
-        deadline = time.monotonic() + float(timeout)
+        deadline = None if timeout is None else (time.monotonic() + float(timeout))
         while True:
             if check_alive is not None:
                 check_alive()
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"timed out waiting for IPC client connection ({timeout:.1f}s)")
-            self._server.settimeout(min(remaining, self.poll_interval))
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"timed out waiting for IPC client connection ({timeout:.1f}s)")
+                slice_s = min(remaining, self.poll_interval)
+            else:
+                slice_s = self.poll_interval
+            self._server.settimeout(slice_s)
             try:
                 conn, _addr = self._server.accept()
                 if conn.family == socket.AF_INET:
@@ -363,21 +373,25 @@ class _SocketTransport(IPCTransport):
     def read_exact(
         self,
         n: int,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> Optional[bytes]:
         if self._conn is None:
             return None
-        deadline = time.monotonic() + float(timeout)
+        deadline = None if timeout is None else (time.monotonic() + float(timeout))
         out = bytearray()
         while len(out) < n:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                if check_alive is not None:
-                    check_alive()
-                raise TimeoutError(f"timed out reading {n} bytes ({len(out)} received)")
-            self._conn.settimeout(min(remaining, self.poll_interval) if check_alive else remaining)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if check_alive is not None:
+                        check_alive()
+                    raise TimeoutError(f"timed out reading {n} bytes ({len(out)} received)")
+                slice_s = min(remaining, self.poll_interval)
+            else:
+                slice_s = self.poll_interval
+            self._conn.settimeout(slice_s)
             try:
                 chunk = self._conn.recv(n - len(out))
             except socket.timeout:
@@ -394,22 +408,26 @@ class _SocketTransport(IPCTransport):
     def write_all(
         self,
         data: bytes,
-        timeout: float,
+        timeout: Optional[float] = None,
         *,
         check_alive: Optional[Callable[[], None]] = None,
     ) -> None:
         if self._conn is None:
             raise OSError("IPC socket is not connected")
-        deadline = time.monotonic() + float(timeout)
+        deadline = None if timeout is None else (time.monotonic() + float(timeout))
         view = memoryview(data)
         sent = 0
         while sent < len(data):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                if check_alive is not None:
-                    check_alive()
-                raise TimeoutError("timed out writing ActionPacket")
-            self._conn.settimeout(min(remaining, self.poll_interval) if check_alive else remaining)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if check_alive is not None:
+                        check_alive()
+                    raise TimeoutError("timed out writing ActionPacket")
+                slice_s = min(remaining, self.poll_interval)
+            else:
+                slice_s = self.poll_interval
+            self._conn.settimeout(slice_s)
             try:
                 wrote = self._conn.send(view[sent:])
             except socket.timeout:

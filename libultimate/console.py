@@ -20,7 +20,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Set, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Union
 
 from .config import ConsoleConfig
 from .controller import Controller, ControllerAction, PortController, make_action_packet
@@ -41,6 +41,9 @@ from .match import (
 )
 from .save import complete_worker_save
 from .transport import IPCTransport, ProcessExitedError, make_transport
+
+
+_UNSET: Any = object()
 
 
 class ConfigurationError(FileNotFoundError):
@@ -150,8 +153,8 @@ class Console:
         save_template: Optional[Union[str, Path]] = None,
         shader_cache_template: Optional[Union[str, Path]] = None,
         copy_shader_cache: Optional[bool] = None,
-        read_timeout: Optional[float] = None,
-        connect_timeout: Optional[float] = None,
+        read_timeout: Any = _UNSET,
+        connect_timeout: Any = _UNSET,
         pipe_name: Optional[str] = None,
         endpoint: Optional[str] = None,
     ):
@@ -237,10 +240,10 @@ class Console:
         self.copy_shader_cache = bool(
             cfg.copy_shader_cache if copy_shader_cache is None else copy_shader_cache
         )
-        self.read_timeout = float(cfg.read_timeout if read_timeout is None else read_timeout)
-        self.connect_timeout = float(
-            cfg.connect_timeout if connect_timeout is None else connect_timeout
-        )
+        rt = cfg.read_timeout if read_timeout is _UNSET else read_timeout
+        ct = cfg.connect_timeout if connect_timeout is _UNSET else connect_timeout
+        self.read_timeout: Optional[float] = None if rt is None else float(rt)
+        self.connect_timeout: Optional[float] = None if ct is None else float(ct)
 
         # Resolve transport endpoint
         ep_arg = (
@@ -265,7 +268,9 @@ class Console:
         self.states: List[GameState] = []
         self.expected_matches: Optional[int] = None
         self.debug_match_list_path: Optional[Path] = None
-        self.inter_match_timeout: float = max(self.read_timeout, 120.0)
+        self.inter_match_timeout: Optional[float] = (
+            None if self.read_timeout is None else max(self.read_timeout, 120.0)
+        )
 
         # Imperative step()/flush() state
         self._controllers: Dict[Port, PortController] = {}
@@ -356,23 +361,26 @@ class Console:
         """Backwards-compatible alias for :meth:`open_transport`."""
         self.open_transport()
 
-    def connect(self, timeout: Optional[float] = None) -> bool:
+    def connect(self, timeout: Any = _UNSET) -> bool:
         """Wait for the OpenSmash native bridge client to connect to the IPC endpoint.
 
         Fails fast with :class:`ProcessExitedError` if the launched OpenSmash process exits
-        before connecting.
+        before connecting. Pass ``timeout=None`` to wait indefinitely while alive.
         """
         self.open_transport()
-        eff_timeout = self.connect_timeout if timeout is None else float(timeout)
+        raw_t = self.connect_timeout if timeout is _UNSET else timeout
+        eff_timeout = None if raw_t is None else float(raw_t)
         self._transport.accept(eff_timeout, check_alive=self._check_process_alive)
         return True
 
-    def _read_exact(self, n: int, timeout: Optional[float] = None) -> Optional[bytes]:
-        eff_timeout = self.read_timeout if timeout is None else float(timeout)
+    def _read_exact(self, n: int, timeout: Any = _UNSET) -> Optional[bytes]:
+        raw_t = self.read_timeout if timeout is _UNSET else timeout
+        eff_timeout = None if raw_t is None else float(raw_t)
         return self._transport.read_exact(n, eff_timeout, check_alive=self._check_process_alive)
 
-    def _write_all(self, data: bytes, timeout: Optional[float] = None) -> None:
-        eff_timeout = self.read_timeout if timeout is None else float(timeout)
+    def _write_all(self, data: bytes, timeout: Any = _UNSET) -> None:
+        raw_t = self.read_timeout if timeout is _UNSET else timeout
+        eff_timeout = None if raw_t is None else float(raw_t)
         self._transport.write_all(data, eff_timeout, check_alive=self._check_process_alive)
 
     # ---- filesystem / process launch -------------------------------------
@@ -656,7 +664,7 @@ class Console:
         action: Union[None, Controller, ControllerAction, PortController, bytes] = None,
         *,
         flags: Union[ActionFlags, int] = ActionFlags.NONE,
-        timeout: Optional[float] = None,
+        timeout: Any = _UNSET,
     ) -> None:
         """Send one 56-byte ``ActionPacket`` in reply to the last :meth:`step` frame."""
         if self._pending_frame is None:
@@ -674,12 +682,17 @@ class Console:
 
     def step(
         self,
-        timeout: Optional[float] = None,
+        timeout: Any = _UNSET,
         *,
         auto_flush: bool = True,
         record_state: bool = False,
     ) -> Optional[GameState]:
-        """Read the next frame's :class:`GameState` from the engine (``None`` on disconnect)."""
+        """Read the next frame's :class:`GameState` from the engine (``None`` on disconnect).
+
+        By default (``read_timeout=None``), waits indefinitely while the OpenSmash process
+        is alive — so pausing the game never triggers a timeout, while crashes or window
+        closes still return/raise immediately.
+        """
         if self._pending_frame is not None:
             if not auto_flush:
                 raise RuntimeError(
@@ -709,7 +722,8 @@ class Console:
         """Gracefully request engine shutdown if connected, wait briefly, and release handles."""
         if self._transport.is_open and self._pending_frame is not None and not self._shutdown_sent:
             try:
-                self.send(Controller(), flags=ActionFlags.SHUTDOWN, timeout=min(self.read_timeout, 2.0))
+                shutdown_timeout = 2.0 if self.read_timeout is None else min(self.read_timeout, 2.0)
+                self.send(Controller(), flags=ActionFlags.SHUTDOWN, timeout=shutdown_timeout)
             except Exception:
                 pass
         if self._proc is not None and self._proc.poll() is None:
@@ -731,7 +745,7 @@ class Console:
         *,
         max_frames: Optional[int] = None,
         shutdown_on_exit: bool = True,
-        connect_timeout: Optional[float] = None,
+        connect_timeout: Any = _UNSET,
         record_states: bool = False,
     ) -> int:
         self.connect(connect_timeout)
@@ -796,10 +810,10 @@ class Console:
         max_matches: Optional[int] = None,
         max_frames: Optional[int] = None,
         max_frames_per_match: Optional[int] = None,
-        connect_timeout: Optional[float] = None,
+        connect_timeout: Any = _UNSET,
         record_states: bool = False,
         shutdown_on_last_results: bool = True,
-        inter_match_timeout: Optional[float] = None,
+        inter_match_timeout: Any = _UNSET,
         on_match_start: Optional[Callable[[MatchRecord], None]] = None,
         on_match_end: Optional[Callable[[MatchRecord], None]] = None,
         seq: Optional[str] = None,
@@ -838,9 +852,8 @@ class Console:
             target = _count_match_list(self.debug_match_list_path)
         if max_matches is not None and self.expected_matches is not None:
             target = min(max_matches, self.expected_matches)
-        menu_timeout = (
-            self.inter_match_timeout if inter_match_timeout is None else float(inter_match_timeout)
-        )
+        raw_menu_t = self.inter_match_timeout if inter_match_timeout is _UNSET else inter_match_timeout
+        menu_timeout = None if raw_menu_t is None else float(raw_menu_t)
 
         records: List[MatchRecord] = []
         current: Optional[MatchRecord] = None
